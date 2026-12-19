@@ -492,6 +492,8 @@ public sealed class QuickSearchWindow : Window
                         continue;
                     }
                     var n = idx0.FindByPath(p);
+                    // a remembered Windows Recent shortcut: show the real file it points to (or nothing)
+                    if (n != null && SearchIndex.IsRecentLink(n)) n = SearchIndex.RecentTarget(n) is string t ? idx0.FindByPath(t) : null;
                     if (n != null) list.Add(HitRow.From(n));
                 }
                 return list;

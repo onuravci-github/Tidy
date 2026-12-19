@@ -55,7 +55,7 @@ maintenance tools that always ask first and can undo what they change.
 
 ## Installation
 
-1. Download `Tidy-0.0.1-Setup.exe` from the release page and run it. It installs for your user only
+1. Download `Tidy-0.0.3-Setup.exe` from the release page and run it. It installs for your user only
    (`%LOCALAPPDATA%\Programs\Creaps\Tidy`), no administrator rights needed.
 2. The installer is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"*.
    Click **More info → Run anyway**.
@@ -80,7 +80,7 @@ Requirements: .NET 10 SDK; for the installer also `creaps-pack.exe` from the Cre
 CreapsInstaller repo next to this one).
 
 - `Build.cmd` – builds and puts the app into `App\Tidy.exe` (works while Tidy is running). Log: `build.log`.
-- `Package.cmd` – builds a release and creates `Dist\Tidy-0.0.1-Setup.exe` and its `.sha256` with the Creaps Installer
+- `Package.cmd` – builds a release and creates `Dist\Tidy-0.0.3-Setup.exe` and its `.sha256` with the Creaps Installer
   (settings in `Installer\manifest.json`). Log: `package.log`.
 
 Or by hand: `dotnet build Tidy.csproj -c Release`.
@@ -150,7 +150,7 @@ her zaman önce soran, yaptığını geri alabilen bakım araçları.
 
 ## Kurulum
 
-1. Sürüm sayfasından `Tidy-0.0.1-Setup.exe` dosyasını indirip çalıştır. Yalnız senin kullanıcın için kurulur
+1. Sürüm sayfasından `Tidy-0.0.3-Setup.exe` dosyasını indirip çalıştır. Yalnız senin kullanıcın için kurulur
    (`%LOCALAPPDATA%\Programs\Creaps\Tidy`), yönetici izni gerekmez.
 2. Kurulum dosyası dijital olarak imzalı değil; Windows SmartScreen *"Windows bilgisayarınızı korudu"* diyebilir.
    **Ek bilgi → Yine de çalıştır**'a tıkla.
@@ -175,7 +175,7 @@ Gerekenler: .NET 10 SDK; kurulum dosyası için ayrıca Creaps Installer'ın `cr
 CreapsInstaller deposu bu deponun yanında dururken).
 
 - `Build.cmd` – derler, uygulamayı `App\Tidy.exe` olarak koyar (Tidy açıkken de çalışır). Kayıt: `build.log`.
-- `Package.cmd` – yayın sürümünü derleyip Creaps Installer ile `Dist\Tidy-0.0.1-Setup.exe` ve `.sha256` dosyasını üretir
+- `Package.cmd` – yayın sürümünü derleyip Creaps Installer ile `Dist\Tidy-0.0.3-Setup.exe` ve `.sha256` dosyasını üretir
   (ayarlar `Installer\manifest.json` içinde). Kayıt: `package.log`.
 
 ## Üçüncü parti bileşenler

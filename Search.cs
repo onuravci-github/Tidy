@@ -515,7 +515,58 @@ public sealed class SearchIndex
                 if (similar > 0) total = Math.Max(t2, r.Count); // the second pass also includes the exact matches
             }
         }
-        return r;
+        return ResolveRecentLinks(r);
+    }
+
+    // ---------- Windows "Recent" shortcuts ----------
+
+    internal static string RecentDir = (Environment.GetFolderPath(Environment.SpecialFolder.Recent) ?? "").TrimEnd('\\') + "\\";
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long stamp, string target)> LinkCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True for a .lnk that Windows keeps in %APPDATA%\Microsoft\Windows\Recent (a pointer to something you opened).</summary>
+    public static bool IsRecentLink(Node n) =>
+        !n.IsDir && n.Name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && RecentDir.Length > 1
+        && n.FullPath.StartsWith(RecentDir, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The file or folder a Recent shortcut points to, if it still exists (cached per shortcut version).</summary>
+    public static string RecentTarget(Node link)
+    {
+        string path = link.FullPath;
+        if (LinkCache.TryGetValue(path, out var c) && c.stamp == link.LastWrite) return c.target;
+        string target = null;
+        try
+        {
+            var t = Care.ShellLink.Read(path).target;
+            if (!string.IsNullOrWhiteSpace(t) && Path.IsPathFullyQualified(t) && (File.Exists(t) || Directory.Exists(t))) target = Path.GetFullPath(t);
+        }
+        catch { }
+        LinkCache[path] = (link.LastWrite, target);
+        return target;
+    }
+
+    /// <summary>
+    /// Shortcuts from the Recent folder are replaced by what they point to: the real file or folder (its own name, path,
+    /// Open and Show in Explorer). A shortcut whose target is gone, not scanned, or not a file at all (GUID-named shell
+    /// items, temporary items) is left out. Duplicates of a hit already in the list are dropped.
+    /// </summary>
+    List<SearchHit> ResolveRecentLinks(List<SearchHit> hits)
+    {
+        if (!hits.Any(h => IsRecentLink(h.Node))) return hits;
+        var seen = new HashSet<Node>();
+        var result = new List<SearchHit>(hits.Count);
+        foreach (var h in hits)
+        {
+            var n = h.Node;
+            if (IsRecentLink(n))
+            {
+                var t = RecentTarget(n);
+                n = t == null ? null : FindByPath(t);
+                if (n == null) continue;
+                h.Node = n; h.MatchPos = -1; h.MatchLen = 0;
+            }
+            if (seen.Add(n)) result.Add(h);
+        }
+        return result;
     }
 
     List<SearchHit> QueryCore(SearchQuery q, int limit, bool[] fuzzyTok, int[] tokHits, out int total)

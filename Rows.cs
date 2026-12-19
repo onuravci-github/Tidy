@@ -38,13 +38,13 @@ public static class Palette
     public const uint Other = 0xFF7D8590;
     public const uint Folder = 0xFFE8B04B;
 
-    static readonly Dictionary<uint, SolidColorBrush> _brushes = new();
-    public static SolidColorBrush Brush(uint argb)
+    // Shared by the UI thread and background search threads, so it must be thread-safe (a plain Dictionary got corrupted).
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, SolidColorBrush> _brushes = new();
+    public static SolidColorBrush Brush(uint argb) => _brushes.GetOrAdd(argb, static c =>
     {
-        if (_brushes.TryGetValue(argb, out var b)) return b;
-        b = new SolidColorBrush(Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
-        b.Freeze(); _brushes[argb] = b; return b;
-    }
+        var b = new SolidColorBrush(Color.FromArgb((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c));
+        b.Freeze(); return b;
+    });
     public static SolidColorBrush Soft(uint argb) => Brush((argb & 0x00FFFFFF) | 0x2A000000);
 
     /// <summary>Extension id → colour (the 12 types taking the most space get a colour).</summary>

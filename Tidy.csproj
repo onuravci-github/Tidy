@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Tidy</AssemblyName>
+    <RootNamespace>Tidy</RootNamespace>
+    <Product>Tidy</Product>
+    <AssemblyTitle>Tidy</AssemblyTitle>
+    <Company>Creaps</Company>
+    <Authors>Onur AVCI</Authors>
+    <Copyright>© 2026 Onur AVCI</Copyright>
+    <Version>0.0.1</Version>
+    <FileVersion>0.0.1.0</FileVersion>
+    <InformationalVersion>0.0.1</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!-- Local tests: compiled when a Tests\ folder exists and NoTests=true is not given (Tests\ is not committed to git) -->
+  <PropertyGroup Condition="Exists('Tests') And '$(NoTests)' != 'true'">
+    <DefineConstants>$(DefineConstants);LOCAL_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="!Exists('Tests') Or '$(NoTests)' == 'true'">
+    <Compile Remove="Tests\**" />
+    <Page Remove="Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="App\**;Dist\**;deps\**;Installer\**" />
+    <None Remove="App\**;Dist\**;deps\**;Installer\**" />
+    <Page Remove="App\**;Dist\**;deps\**;Installer\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\Strings.en.txt" LogicalName="Tidy.Strings.en.txt" WithCulture="false" />
+    <EmbeddedResource Include="Localization\Strings.tr.txt" LogicalName="Tidy.Strings.tr.txt" WithCulture="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="app.ico" Condition="Exists('app.ico')" />
+    <Resource Include="Assets\Tidy-512.png" />
+    <!-- shortcuts take their icon from this file (so it looks current even when Windows' exe icon cache is stale) -->
+    <None Include="app.ico" Link="tidy.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('app.ico')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- make the garbage collector return memory more eagerly (0-9; 5 = balanced) -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
+
+</Project>

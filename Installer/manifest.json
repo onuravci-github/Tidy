@@ -1,0 +1,17 @@
+{
+  "id": "Creaps.Tidy",
+  "name": "Tidy",
+  "version": "0.0.1",
+  "exe": "Tidy.exe",
+  "description": {
+    "en": "Disk map, instant file search and safe PC care.",
+    "tr": "Disk haritası, anında dosya arama ve güvenli bakım."
+  },
+  "icon": "../app.ico",
+  "runtime": "net10-desktop",
+  "source": "../Dist/publish",
+  "quitArgs": "--quit",
+  "runValues": [ "Creaps.Tidy" ],
+  "updateRepo": "onuravci-github/Tidy",
+  "dataFolders": [ "%APPDATA%\\Creaps\\Tidy", "%LOCALAPPDATA%\\Creaps\\Tidy" ]
+}

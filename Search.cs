@@ -1,0 +1,665 @@
+using System.IO;
+
+namespace Tidy;
+
+public enum Kind { All, Folder, Document, Image, Video, Audio, Archive, Program, Code }
+
+public static class Kinds
+{
+    public static readonly Dictionary<Kind, string[]> Exts = new()
+    {
+        [Kind.Document] = new[] { "pdf", "doc", "docx", "xls", "xlsx", "xlsm", "ppt", "pptx", "txt", "md", "odt", "ods", "rtf", "csv", "epub", "pages", "key", "numbers", "one", "hwp" },
+        [Kind.Image] = new[] { "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "psd", "tif", "tiff", "svg", "ico", "raw", "cr2", "cr3", "nef", "arw", "dng", "kra", "xcf", "ai", "eps", "avif", "jfif", "tga", "exr", "hdr" },
+        // "kesit" is a video project file extension (an extension to match, keep it as is)
+        [Kind.Video] = new[] { "mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "mts", "m2ts", "mpg", "mpeg", "3gp", "vob", "kesit", "prproj", "aep" },
+        [Kind.Audio] = new[] { "mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus", "aiff", "aif", "mid", "midi", "flp", "als" },
+        [Kind.Archive] = new[] { "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "cab", "tgz", "zst", "img", "vhd", "vhdx", "wim" },
+        [Kind.Program] = new[] { "exe", "msi", "bat", "cmd", "lnk", "appx", "msix", "msixbundle", "ps1", "jar", "url", "apk", "reg" },
+        [Kind.Code] = new[] { "cs", "js", "ts", "tsx", "jsx", "py", "cpp", "c", "h", "hpp", "java", "html", "htm", "css", "scss", "json", "xml", "yml", "yaml", "sql", "go", "rs", "php", "rb", "lua", "gd", "xaml", "csproj", "sln", "sh", "kt", "swift", "vue", "ini", "toml", "uproject", "unity", "blend", "fbx", "glb", "gltf", "obj" },
+    };
+
+    static Dictionary<string, Kind> _names;
+    /// <summary>
+    /// Kind names for the "type:" filter: the English ones below, plus the Turkish ones users type (matching data in
+    /// Strings.tr.txt, match.search.kind.&lt;kind&gt;), which work whatever the UI language is. Built at first use.
+    /// </summary>
+    public static Dictionary<string, Kind> Names => _names ??= BuildNames();
+    static Dictionary<string, Kind> BuildNames()
+    {
+        var d = new Dictionary<string, Kind>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["folder"] = Kind.Folder, ["doc"] = Kind.Document, ["image"] = Kind.Image, ["video"] = Kind.Video, ["audio"] = Kind.Audio,
+            ["zip"] = Kind.Archive, ["program"] = Kind.Program, ["exe"] = Kind.Program, ["code"] = Kind.Code,
+            // more English equivalents
+            ["dir"] = Kind.Folder, ["document"] = Kind.Document, ["documents"] = Kind.Document, ["docs"] = Kind.Document,
+            ["picture"] = Kind.Image, ["pictures"] = Kind.Image, ["photo"] = Kind.Image, ["photos"] = Kind.Image, ["images"] = Kind.Image,
+            ["movie"] = Kind.Video, ["videos"] = Kind.Video, ["music"] = Kind.Audio, ["sound"] = Kind.Audio,
+            ["archive"] = Kind.Archive, ["archives"] = Kind.Archive, ["app"] = Kind.Program, ["apps"] = Kind.Program, ["application"] = Kind.Program,
+        };
+        foreach (var k in Enum.GetValues<Kind>())
+            foreach (var w in Loc.Turkish("match.search.kind." + k.ToString().ToLowerInvariant())) d.TryAdd(w, k);
+        return d;
+    }
+
+    static readonly Dictionary<string, Kind> _byExt = BuildByExt();
+    static Dictionary<string, Kind> BuildByExt()
+    {
+        var d = new Dictionary<string, Kind>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in Exts) foreach (var e in kv.Value) d.TryAdd(e, kv.Key);
+        return d;
+    }
+    public static Kind Of(Node n) => n.IsDir ? Kind.Folder : (_byExt.TryGetValue(ExtTable.Name(n.Ext), out var k) ? k : Kind.All);
+    public static Kind OfExt(string ext) => _byExt.TryGetValue(ext, out var k) ? k : Kind.All;
+
+    public static string Glyph(Kind k) => k switch
+    {
+        Kind.Folder => "\uE8B7",
+        Kind.Document => "\uE8A5",
+        Kind.Image => "\uEB9F",
+        Kind.Video => "\uE714",
+        Kind.Audio => "\uE8D6",
+        Kind.Archive => "\uE7B8",
+        Kind.Program => "\uE756",
+        Kind.Code => "\uE943",
+        _ => "\uE7C3",
+    };
+}
+
+/// <summary>The search text the user typed, plus filters.</summary>
+public sealed class SearchQuery
+{
+    public List<string> Tokens = new();      // folded (lower case, Turkish/accented letters simplified)
+    public List<string[]> PathTokens = new(); // terms of the form "folder\file"
+    public List<string> Excludes = new();
+    public HashSet<string> Exts = new(StringComparer.OrdinalIgnoreCase);
+    public Kind Kind = Kind.All;
+    public long MinSize = -1, MaxSize = -1;
+    public long MinDate = 0;                  // UTC ticks
+    public Node Scope;                        // under this folder
+    public string ScopeText;
+    public bool OnlyFiles;
+
+    public bool IsEmpty => Tokens.Count == 0 && PathTokens.Count == 0;
+    public bool HasFilter => Exts.Count > 0 || Kind != Kind.All || MinSize >= 0 || MaxSize >= 0 || MinDate > 0 || Scope != null || ScopeText != null;
+
+    static Dictionary<string, string> _filterKeys;
+    /// <summary>
+    /// Filter keywords ("ext:pdf") → filter ("ext", "kind", "in", "size"): the English ones below, plus the Turkish ones
+    /// users type (matching data in Strings.tr.txt, match.search.key.&lt;filter&gt;), which work whatever the UI language is.
+    /// </summary>
+    static Dictionary<string, string> FilterKeys => _filterKeys ??= BuildFilterKeys();
+    static Dictionary<string, string> BuildFilterKeys()
+    {
+        var d = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["ext"] = "ext", ["extension"] = "ext", ["kind"] = "kind", ["type"] = "kind",
+            ["in"] = "in", ["folder"] = "in", ["size"] = "size",
+        };
+        foreach (var f in new[] { "ext", "kind", "in", "size" })
+            foreach (var w in Loc.Turkish("match.search.key." + f)) d.TryAdd(w.ToLowerInvariant(), f);
+        return d;
+    }
+
+    public static SearchQuery Parse(string text)
+    {
+        var q = new SearchQuery();
+        if (string.IsNullOrWhiteSpace(text)) return q;
+        foreach (var raw in SplitTokens(text))
+        {
+            var t = raw.Trim();
+            if (t.Length == 0) continue;
+            var lower = t.ToLowerInvariant();
+            int colon = lower.IndexOf(':');
+            if (colon > 1 && colon < lower.Length - 1)
+            {
+                var key = lower[..colon]; var val = t[(colon + 1)..];
+                // filter keyword, English or Turkish (see FilterKeys)
+                switch (FilterKeys.TryGetValue(key, out var filter) ? filter : null)
+                {
+                    case "ext":
+                        foreach (var e in val.Split(',', ';')) if (e.Trim().Length > 0) q.Exts.Add(e.Trim().TrimStart('*', '.'));
+                        continue;
+                    case "kind":
+                        if (Kinds.Names.TryGetValue(val, out var k)) q.Kind = k;
+                        continue;
+                    case "in":
+                        q.ScopeText = val; continue;
+                    case "size":
+                        ParseSize(val, q); continue;
+                }
+            }
+            if (lower.Length >= 2 && (lower[0] == '>' || lower[0] == '<')) { if (ParseSize(lower, q)) continue; }
+            if (lower.StartsWith("*.") && lower.Length > 2 && lower.IndexOf('.', 2) < 0) { q.Exts.Add(lower[2..]); continue; }
+            if (lower.Length >= 2 && lower.Length <= 6 && lower[0] == '.' && lower.IndexOf('.', 1) < 0 && char.IsLetterOrDigit(lower[1])) { q.Exts.Add(lower[1..]); continue; }
+            if (lower[0] == '-' && lower.Length > 1) { q.Excludes.Add(Fold.Str(lower[1..])); continue; }
+            if (lower.Contains('\\') || lower.Contains('/'))
+            {
+                var parts = lower.Split('\\', '/').Where(p => p.Length > 0).Select(Fold.Str).ToArray();
+                if (parts.Length == 1) q.Tokens.Add(parts[0]);
+                else if (parts.Length > 1) q.PathTokens.Add(parts);
+                continue;
+            }
+            var f = Fold.Str(lower.Replace("*", ""));
+            if (f.Length > 0) q.Tokens.Add(f);
+        }
+        return q;
+    }
+
+    static IEnumerable<string> SplitTokens(string s)
+    {
+        int i = 0;
+        while (i < s.Length)
+        {
+            while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+            if (i >= s.Length) yield break;
+            if (s[i] == '"')
+            {
+                int j = s.IndexOf('"', i + 1); if (j < 0) j = s.Length;
+                yield return s.Substring(i + 1, j - i - 1);
+                i = j + 1;
+            }
+            else
+            {
+                int j = i; while (j < s.Length && !char.IsWhiteSpace(s[j])) j++;
+                yield return s.Substring(i, j - i); i = j;
+            }
+        }
+    }
+
+    static bool ParseSize(string v, SearchQuery q)
+    {
+        v = v.Trim().ToLowerInvariant();
+        bool max = false;
+        if (v.StartsWith(">=") || v.StartsWith("<=")) { max = v[0] == '<'; v = v[2..]; }
+        else if (v.StartsWith('>') || v.StartsWith('<')) { max = v[0] == '<'; v = v[1..]; }
+        long mul = 1;
+        foreach (var (suf, m) in new[] { ("tb", 1L << 40), ("gb", 1L << 30), ("mb", 1L << 20), ("kb", 1L << 10), ("t", 1L << 40), ("g", 1L << 30), ("m", 1L << 20), ("k", 1L << 10), ("b", 1L) })
+            if (v.EndsWith(suf)) { v = v[..^suf.Length]; mul = m; break; }
+        if (!double.TryParse(v.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var num)) return false;
+        long val = (long)(num * mul);
+        if (max) q.MaxSize = val; else q.MinSize = val;
+        return true;
+    }
+}
+
+/// <summary>Lower-casing + Turkish/accent folding table.</summary>
+public static class Fold
+{
+    public static readonly char[] Map = Build();
+    static char[] Build()
+    {
+        var m = new char[65536];
+        for (int i = 0; i < 65536; i++) m[i] = char.ToLowerInvariant((char)i);
+        void S(string from, char to) { foreach (var c in from) { m[c] = to; m[char.ToUpperInvariant(c)] = to; } }
+        // accent folding table: Turkish and other accented letters (Windows file names / user input) folded to plain ASCII
+        // (dotless i, dotted capital I, s/g/u/o/c with cedilla, breve, umlaut… — written as \uXXXX escapes)
+        S("\u0131\u0130", 'i'); m['I'] = 'i'; m['\u0130'] = 'i';
+        S("\u015F\u0219", 's'); S("\u011F", 'g'); S("\u00FC\u00FB\u00F9\u00FA\u00FC", 'u'); S("\u00F6\u00F4\u00F2\u00F3\u00F5\u00F8", 'o'); S("\u00E7\u0107", 'c');
+        S("\u00E2\u00E0\u00E1\u00E4\u00E3\u00E5", 'a'); S("\u00EE\u00EC\u00ED\u00EF", 'i'); S("\u00E9\u00E8\u00EA\u00EB", 'e'); S("\u00F1", 'n'); S("\u00FD", 'y'); S("\u017E", 'z');
+        m['_'] = ' '; m['-'] = ' ';
+        return m;
+    }
+    public static string Str(string s)
+    {
+        var a = new char[s.Length];
+        for (int i = 0; i < s.Length; i++) a[i] = Map[s[i]];
+        return new string(a);
+    }
+}
+
+public sealed class SearchHit
+{
+    public Node Node;
+    public int Score;
+    public int MatchPos = -1, MatchLen;
+    public bool Fuzzy;   // a similar name found with typo tolerance
+}
+
+/// <summary>Fast in-memory search over all scanned trees.</summary>
+public sealed class SearchIndex
+{
+    Node[] _all = Array.Empty<Node>();
+    byte[] _info = Array.Empty<byte>();     // bit0 system/noise, bit1 user folder
+    byte[] _depth = Array.Empty<byte>();
+    public int Count => _all.Length;
+    public IReadOnlyList<Node> Roots { get; private set; } = Array.Empty<Node>();
+
+    /// <summary>Paths the user opened before (ranked higher).</summary>
+    public HashSet<string> Favored = new(StringComparer.OrdinalIgnoreCase);
+
+    // User folders: the English names below, plus the Turkish Windows names (matching data in Strings.tr.txt, match.search.userfolders)
+    static readonly string[] UserNames = { "desktop", "downloads", "documents", "pictures", "videos", "music", "onedrive" };
+
+    public void Build(IEnumerable<Node> roots)
+    {
+        var rs = roots.Where(r => r != null).ToArray();
+        // Count the real nodes first: Files also counts small-file totals (millions), so sizing by it would
+        // temporarily waste tens of MB. The arrays are allocated once at full size, with no intermediate list/copy.
+        int total = 0;
+        foreach (var r in rs) total += CountIndexed(r);
+        var all = new Node[total];
+        var info = new byte[total];
+        var depth = new byte[total];
+        int k = 0;
+        var noise = Scanner.NoiseNames;
+        var user = new HashSet<string>(UserNames.Concat(Loc.Turkish("match.search.userfolders")), StringComparer.OrdinalIgnoreCase);
+        // the Start Menu folder: English name plus the Turkish Windows name (matching data in Strings.tr.txt, match.search.startmenu)
+        var startMenu = new HashSet<string>(Loc.Turkish("match.search.startmenu").Prepend("Start Menu"), StringComparer.OrdinalIgnoreCase);
+        var st = new Stack<(Node n, byte inf, byte d)>();
+        foreach (var r in rs)
+        {
+            st.Push((r, 0, 0));
+            while (st.Count > 0)
+            {
+                var (n, inf, d) = st.Pop();
+                if (n != r && !n.IsSmall && k < total) { all[k] = n; info[k] = inf; depth[k] = d; k++; }
+                var ch = n.Children;
+                if (ch == null) continue;
+                foreach (var c in ch)
+                {
+                    byte ci = inf;
+                    if (c.IsDir)
+                    {
+                        if (noise.Contains(c.Name) || c.Name.StartsWith('$') || (c.Name.StartsWith('.') && c.Name.Length > 1)) ci |= 1;
+                        if (d <= 3 && user.Contains(c.Name)) ci |= 2;
+                        if (string.Equals(c.Name, "AppData", StringComparison.OrdinalIgnoreCase)) ci |= 1;
+                        if (startMenu.Contains(c.Name)) ci = (byte)((ci & ~1) | 2);
+                    }
+                    st.Push((c, ci, (byte)Math.Min(255, d + 1)));
+                }
+            }
+        }
+        if (k < total) { Array.Resize(ref all, k); Array.Resize(ref info, k); Array.Resize(ref depth, k); }
+        _all = all; _info = info; _depth = depth;
+        Roots = rs;
+    }
+
+    /// <summary>Number of nodes going into the index (excluding the root and small-file totals).</summary>
+    static int CountIndexed(Node root)
+    {
+        int n = 0;
+        var st = new Stack<Node>(); st.Push(root);
+        while (st.Count > 0)
+        {
+            var x = st.Pop();
+            var ch = x.Children;
+            if (ch == null) continue;
+            foreach (var c in ch) { if (!c.IsSmall) n++; if (c.IsDir) st.Push(c); }
+        }
+        return n;
+    }
+
+    /// <summary>Node by full path (within the scanned roots; null if deleted).</summary>
+    public Node FindByPath(string path)
+    {
+        foreach (var r in Roots ?? Array.Empty<Node>())
+        {
+            var n = Scanner.FindPath(r, path);
+            if (n != null && (n.Flags & NodeFlags.Gone) == 0) return n;
+        }
+        return null;
+    }
+
+    // ---------- matching ----------
+
+    const int SAcroExact = 760, SExact = 1000, SPrefix = 700, SWord = 520, SSub = 320, SAcro = 260, SFuzzy1 = 180, SFuzzy2 = 110, SAncestor = 140;
+
+    static bool IsBoundary(string s, int i)
+    {
+        if (i == 0) return true;
+        char p = s[i - 1], c = s[i];
+        if (p == ' ' || p == '_' || p == '-' || p == '.' || p == '(' || p == '[' || p == '+' || p == ',') return true;
+        if (char.IsLower(p) && char.IsUpper(c)) return true;
+        if (char.IsLetter(p) != char.IsLetter(c) && char.IsDigit(c) != char.IsDigit(p)) return true;
+        return false;
+    }
+
+    /// <summary>Word start for acronyms: after a space/_/-, or a lower→UPPER transition (a dot doesn't count).</summary>
+    static bool IsWordStart(string s, int i)
+    {
+        if (i == 0) return true;
+        char p = s[i - 1], c = s[i];
+        if (p == ' ' || p == '_' || p == '-' || p == '(' || p == '[' || p == '+') return true;
+        if (char.IsLower(p) && char.IsUpper(c)) return true;
+        if (char.IsDigit(c) && char.IsLetter(p)) return true;
+        return false;
+    }
+
+    /// <summary>Scores how a term occurs in a name; 0 if it doesn't.</summary>
+    static int MatchToken(string name, string tok, out int pos, bool allowFuzzy)
+    {
+        var map = Fold.Map;
+        int n = name.Length, m = tok.Length;
+        pos = -1;
+        if (m == 0) return 0;
+        int first = -1, word = -1;
+        if (m <= n)
+        {
+            char t0 = tok[0];
+            for (int i = 0; i <= n - m; i++)
+            {
+                if (map[name[i]] != t0) continue;
+                int j = 1;
+                while (j < m && map[name[i + j]] == tok[j]) j++;
+                if (j < m) continue;
+                if (first < 0) first = i;
+                if (IsBoundary(name, i)) { word = i; break; }
+            }
+        }
+        if (first >= 0)
+        {
+            if (word == 0)
+            {
+                pos = 0;
+                if (m == n) return SExact;
+                int dot = name.LastIndexOf('.');
+                if (dot == m) return SExact - 50;
+                return SPrefix;
+            }
+            if (word > 0) { pos = word; return SWord; }
+            pos = first; return SSub;
+        }
+        // initials / acronym: "wds" → WinDirStat, "ps" → "Photoshop Setup"
+        if (m >= 2 && m <= 8 && n > 0 && (allowFuzzy || map[name[0]] == tok[0]))
+        {
+            int ti = 0, starts = 0, dot = name.LastIndexOf('.'), end = dot > 0 ? dot : n;
+            for (int i = 0; i < end; i++)
+            {
+                if (!char.IsLetterOrDigit(name[i]) || !IsWordStart(name, i)) continue;
+                starts++;
+                if (ti < m && map[name[i]] == tok[ti]) ti++;
+            }
+            if (ti == m) { pos = 0; return starts == m ? SAcroExact : (allowFuzzy ? SAcro : 0); }
+        }
+        if (!allowFuzzy || m < 3) return 0;
+
+        // typo tolerance: a substring match within at most 1 edit (2 for long terms)
+        // Typo tolerance applies only at word starts and only to words starting with the same letter:
+        // "photgraph" → "Photograph" matches, but mid-word fragments (e.g. "ourney" inside "Journey") never do.
+        // 4 letters or fewer: no tolerance.
+        if (m >= 5)
+        {
+            int k = m >= 9 ? 2 : 1;
+            int best = k + 1;
+            for (int i = 0; i < n && best > 1; i++)
+            {
+                if (!char.IsLetterOrDigit(name[i]) || !IsBoundary(name, i) || map[name[i]] != tok[0]) continue;
+                int d = ApproxPrefix(name, i, tok, k, map);
+                if (d < best) best = d;
+            }
+            if (best == 1) return SFuzzy1;
+            if (best == 2 && k >= 2) return SFuzzy2;
+        }
+        return 0;
+    }
+
+    /// <summary>Minimum number of edits for tok to match a prefix starting at name[start..] (k+1 if more than k).</summary>
+    static int ApproxPrefix(string name, int start, string tok, int k, char[] map)
+    {
+        int m = tok.Length, n = Math.Min(name.Length - start, m + k);
+        if (n < m - k) return k + 1;
+        Span<int> prev = stackalloc int[m + 1];
+        Span<int> cur = stackalloc int[m + 1];
+        Span<int> prev2 = stackalloc int[m + 1];
+        for (int i = 0; i <= m; i++) prev[i] = i;
+        int best = prev[m];
+        char lastC = '\0';
+        for (int j = 1; j <= n; j++)
+        {
+            char c = map[name[start + j - 1]];
+            cur[0] = j; // anchored at the start: cannot begin mid-word
+            for (int i = 1; i <= m; i++)
+            {
+                int cost = tok[i - 1] == c ? 0 : 1;
+                int v = Math.Min(Math.Min(prev[i] + 1, cur[i - 1] + 1), prev[i - 1] + cost);
+                if (i > 1 && j > 1 && tok[i - 1] == lastC && tok[i - 2] == c) v = Math.Min(v, prev2[i - 2] + 1);
+                cur[i] = v;
+            }
+            if (j >= m - k && cur[m] < best) best = cur[m];
+            var tmp = prev2; prev2 = prev; prev = cur; cur = tmp;
+            lastC = c;
+        }
+        return Math.Min(best, k + 1);
+    }
+
+    /// <summary>Sellers algorithm: minimum number of edits for tok to occur in name (k+1 if more than k).</summary>
+    static int ApproxSubstring(string name, string tok, int k, char[] map)
+    {
+        int m = tok.Length, n = name.Length;
+        if (n < m - k) return k + 1;
+        // q-gram prefilter: each edit breaks at most 2 bigrams
+        int need = (m - 1) - 2 * k;
+        if (need > 0)
+        {
+            int have = 0;
+            for (int b = 0; b < m - 1 && have < need; b++)
+            {
+                char c0 = tok[b], c1 = tok[b + 1];
+                for (int i = 0; i < n - 1; i++)
+                    if (map[name[i]] == c0 && map[name[i + 1]] == c1) { have++; break; }
+                if (have + (m - 2 - b) < need) return k + 1;
+            }
+            if (have < need) return k + 1;
+        }
+        Span<int> prev = stackalloc int[m + 1];
+        Span<int> cur = stackalloc int[m + 1];
+        Span<int> prev2 = stackalloc int[m + 1];
+        for (int i = 0; i <= m; i++) prev[i] = i;
+        int best = prev[m];
+        char lastC = '\0';
+        for (int j = 1; j <= n; j++)
+        {
+            char c = map[name[j - 1]];
+            cur[0] = 0;
+            int colMin = 0;
+            for (int i = 1; i <= m; i++)
+            {
+                int cost = tok[i - 1] == c ? 0 : 1;
+                int v = Math.Min(Math.Min(prev[i] + 1, cur[i - 1] + 1), prev[i - 1] + cost);
+                if (i > 1 && j > 1 && tok[i - 1] == lastC && tok[i - 2] == c) v = Math.Min(v, prev2[i - 2] + 1); // transposition
+                cur[i] = v;
+                if (v < colMin || i == 1) colMin = i == 1 ? v : Math.Min(colMin, v);
+            }
+            if (cur[m] < best) best = cur[m];
+            if (best == 0) return 0;
+            var tmp = prev2; prev2 = prev; prev = cur; cur = tmp;
+            lastC = c;
+        }
+        return Math.Min(best, k + 1);
+    }
+
+    static bool ContainsFolded(string name, string tok)
+    {
+        var map = Fold.Map;
+        int n = name.Length, m = tok.Length;
+        for (int i = 0; i <= n - m; i++)
+        {
+            int j = 0;
+            while (j < m && map[name[i + j]] == tok[j]) j++;
+            if (j == m) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Runs the query; returns the best 'limit' results by score.</summary>
+    public List<SearchHit> Query(SearchQuery q, int limit, out int total) => Query(q, limit, out total, out _);
+
+    /// <summary>Exact/substring matches first; if there are few results, a second, typo-tolerant pass.</summary>
+    public List<SearchHit> Query(SearchQuery q, int limit, out int total, out bool usedFuzzy) => Query(q, limit, out total, out usedFuzzy, out _);
+
+    /// <param name="usedFuzzy">There were no exact matches; everything shown is a similar name.</param>
+    /// <param name="similar">Number of similar names added below the exact matches.</param>
+    public List<SearchHit> Query(SearchQuery q, int limit, out int total, out bool usedFuzzy, out int similar)
+    {
+        usedFuzzy = false; similar = 0;
+        var tokHits = new int[q.Tokens.Count];
+        var r = QueryCore(q, limit, null, tokHits, out total);
+        if (total < 25)
+        {
+            // apply tolerance only to terms that hardly ever occur in names (most likely misspelled)
+            var fz = new bool[q.Tokens.Count]; bool any = false;
+            for (int i = 0; i < fz.Length; i++) if (q.Tokens[i].Length >= 5 && tokHits[i] < 25) { fz[i] = true; any = true; }
+            if (any)
+            {
+                var r2 = QueryCore(q, limit, fz, new int[q.Tokens.Count], out int t2);
+                // exact matches always stay on top; similar names are only added below them
+                var seen = new HashSet<Node>(r.Select(h => h.Node));
+                foreach (var h in r2)
+                {
+                    if (r.Count >= limit) break;
+                    if (!seen.Add(h.Node)) continue;
+                    h.Fuzzy = true;
+                    r.Add(h); similar++;
+                }
+                usedFuzzy = total == 0 && similar > 0;
+                if (similar > 0) total = Math.Max(t2, r.Count); // the second pass also includes the exact matches
+            }
+        }
+        return r;
+    }
+
+    List<SearchHit> QueryCore(SearchQuery q, int limit, bool[] fuzzyTok, int[] tokHits, out int total)
+    {
+        var all = _all; var info = _info; var depth = _depth;
+        total = 0;
+        if (all.Length == 0) return new List<SearchHit>();
+
+        // filter setup
+        bool[] extOk = null;
+        var extSet = new HashSet<string>(q.Exts, StringComparer.OrdinalIgnoreCase);
+        if (q.Kind != Kind.All && q.Kind != Kind.Folder) foreach (var e in Kinds.Exts[q.Kind]) extSet.Add(e);
+        if (extSet.Count > 0)
+        {
+            extOk = new bool[65536];
+            foreach (var e in extSet) { var id = ExtTable.Find(e); if (id != 0xFFFF) extOk[id] = true; }
+        }
+        bool onlyDirs = q.Kind == Kind.Folder;
+        Node scope = q.Scope;
+        string scopeFold = q.ScopeText != null && scope == null ? Fold.Str(q.ScopeText.ToLowerInvariant()) : null;
+        long nowTicks = DateTime.UtcNow.Ticks;
+        long week = TimeSpan.FromDays(7).Ticks, month = TimeSpan.FromDays(30).Ticks;
+        var tokens = q.Tokens.ToArray();
+        var paths = q.PathTokens.ToArray();
+        var excl = q.Excludes.ToArray();
+        bool empty = q.IsEmpty;
+        var favored = Favored;
+
+        int parts = Math.Clamp(Environment.ProcessorCount, 1, 32);
+        int chunk = (all.Length + parts - 1) / parts;
+        var partial = new List<SearchHit>[parts];
+        var counts = new int[parts];
+
+        Parallel.For(0, parts, p =>
+        {
+            int start = p * chunk, end = Math.Min(all.Length, start + chunk);
+            var local = new List<SearchHit>();
+            int minKept = int.MinValue; int cnt = 0;
+            for (int i = start; i < end; i++)
+            {
+                var n = all[i];
+                if ((n.Flags & NodeFlags.Gone) != 0) continue; // deleted / refreshed
+                if (onlyDirs && !n.IsDir) continue;
+                if (extOk != null && (n.IsDir || !extOk[n.Ext])) continue;
+                if (q.OnlyFiles && n.IsDir) continue;
+                if (q.MinSize >= 0 && n.Size < q.MinSize) continue;
+                if (q.MaxSize >= 0 && n.Size > q.MaxSize) continue;
+                if (q.MinDate > 0 && n.LastWrite < q.MinDate) continue;
+                if (empty && n.IsDir && !onlyDirs) continue;
+
+                string name = n.Name;
+                int score = 0, mpos = -1, mlen = 0;
+                if (!empty)
+                {
+                    bool ok = true; int nameHits = 0;
+                    // try every term on the name first; if none matches, don't look at the parent folders at all
+                    int missMask = 0;
+                    for (int t = 0; t < tokens.Length; t++)
+                    {
+                        int s = MatchToken(name, tokens[t], out int pos, fuzzyTok != null && fuzzyTok[t]);
+                        if (s == 0) { missMask |= 1 << Math.Min(t, 30); continue; }
+                        Interlocked.Increment(ref tokHits[t]);
+                        nameHits++;
+                        score += s;
+                        if (mpos < 0 && pos >= 0 && s >= SSub && s != SAcroExact) { mpos = pos; mlen = tokens[t].Length; }
+                    }
+                    if (nameHits == 0 && (tokens.Length > 0 || paths.Length == 0)) continue;
+                    if (missMask != 0)
+                    {
+                        for (int t = 0; t < tokens.Length && ok; t++)
+                        {
+                            if ((missMask & (1 << Math.Min(t, 30))) == 0) continue;
+                            int a = 0; bool found = false;
+                            for (var par = n.Parent; par != null && a < 8; par = par.Parent, a++)
+                                if (ContainsFolded(par.Name, tokens[t])) { found = true; break; }
+                            if (found) score += SAncestor - a * 10; else ok = false;
+                        }
+                    }
+                    if (!ok || nameHits == 0 && paths.Length == 0) continue;
+                    foreach (var pt in paths)
+                    {
+                        int s = MatchToken(name, pt[^1], out int pos, false);
+                        if (s == 0) { ok = false; break; }
+                        int need = pt.Length - 2;
+                        for (var par = n.Parent; par != null && need >= 0; par = par.Parent)
+                            if (ContainsFolded(par.Name, pt[need])) need--;
+                        if (need >= 0) { ok = false; break; }
+                        score += s + 200;
+                        if (mpos < 0 && pos >= 0) { mpos = pos; mlen = pt[^1].Length; }
+                    }
+                    if (!ok) continue;
+                    if (excl.Length > 0)
+                    {
+                        bool bad = false;
+                        foreach (var x in excl) if (ContainsFolded(name, x)) { bad = true; break; }
+                        if (bad) continue;
+                    }
+                    score -= Math.Min(name.Length, 80) * 2;
+                    score -= depth[i] * 4;
+                    if (n.IsDir) score += 30;
+                }
+                else
+                {
+                    // empty query: most recently changed first
+                    if (n.LastWrite > Scanner.FutureLimit) continue;
+                    long age = nowTicks - n.LastWrite;
+                    score = (int)Math.Clamp(1_000_000 - age / TimeSpan.TicksPerMinute, -1_000_000_000, 1_000_000);
+                    if ((info[i] & 1) != 0 && !q.HasFilter) continue;
+                }
+
+                if (scope != null && !scope.IsAncestorOf(n)) continue;
+                if (scopeFold != null)
+                {
+                    bool f = false;
+                    for (var par = n.Parent; par != null; par = par.Parent) if (ContainsFolded(par.Name, scopeFold)) { f = true; break; }
+                    if (!f) continue;
+                }
+
+                if (!empty)
+                {
+                    long age = nowTicks - n.LastWrite;
+                    if (age < week) score += 80; else if (age < month) score += 40;
+                    if ((info[i] & 1) != 0) score -= 380;
+                    if ((info[i] & 2) != 0) score += 60;
+                }
+
+                cnt++;
+                if (local.Count >= limit && score <= minKept) continue;
+                if (favored.Count > 0 && favored.Contains(n.FullPath)) score += 400;
+                local.Add(new SearchHit { Node = n, Score = score, MatchPos = mpos, MatchLen = mlen });
+                if (local.Count >= limit * 2)
+                {
+                    local.Sort((a, b) => b.Score.CompareTo(a.Score));
+                    local.RemoveRange(limit, local.Count - limit);
+                    minKept = local[^1].Score;
+                }
+            }
+            partial[p] = local; counts[p] = cnt;
+        });
+
+        total = counts.Sum();
+        var res = partial.SelectMany(x => x).ToList();
+        res.Sort((a, b) => { int c = b.Score.CompareTo(a.Score); return c != 0 ? c : b.Node.Size.CompareTo(a.Node.Size); });
+        if (res.Count > limit) res.RemoveRange(limit, res.Count - limit);
+        return res;
+    }
+}

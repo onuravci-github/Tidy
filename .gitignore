@@ -1,0 +1,87 @@
+# Allowlist: only source, docs, localization and installer files belong in the repo.
+# Everything else in the project folder (build output, test data, stray folders) is ignored by default.
+/*
+!/.gitignore
+!/.gitattributes
+!/LICENSE
+!/README.md
+!/Tidy.csproj
+!/Build.cmd
+!/Package.cmd
+!/app.ico
+!/*.cs
+!/*.xaml
+!/Care/
+!/Localization/
+!/Installer/
+!/Assets/
+!/docs/
+
+# Inside the allowed folders: source files only
+/Care/*
+!/Care/*.cs
+/Localization/*
+!/Localization/*.cs
+!/Localization/Strings.*.txt
+/Installer/*
+!/Installer/manifest.json
+/Assets/*
+!/Assets/*.png
+/docs/*
+!/docs/*.png
+
+# Never commit these, even where the allowlist above lets a file type in
+# (backup copies, duplicates, binaries, archives, temp files, user data dropped by runs)
+*.eski*
+*.yedek*
+*.bak
+*.old
+*.old.exe
+*.orig
+*.tmp
+* - Copy.*
+* - Kopya.*
+*.exe
+*.dll
+*.pdb
+*.zip
+*.7z
+*.rar
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.param
+*.nupkg
+*.binlog
+*.log
+mem.txt
+Thumbs.db
+desktop.ini
+/settings.json
+/*.json.bak
+
+# Folders (already outside the allowlist; listed so the intent is clear, from the Creaps common ignores)
+bin/
+obj/
+App/
+Dist/
+[Pp]ublish/
+out/
+packages/
+Tests/
+TestResults/
+test-out/
+shots/
+screenshots/
+ui-test/
+ui-shots/
+deps/
+models/
+ffmpeg/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo

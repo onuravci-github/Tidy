@@ -104,7 +104,7 @@ public sealed class SearchQuery
     {
         var q = new SearchQuery();
         if (string.IsNullOrWhiteSpace(text)) return q;
-        foreach (var raw in SplitTokens(text))
+        foreach (var raw in SplitTokens(JoinFilterColons(text)))
         {
             var t = raw.Trim();
             if (t.Length == 0) continue;
@@ -120,7 +120,9 @@ public sealed class SearchQuery
                         foreach (var e in val.Split(',', ';')) if (e.Trim().Length > 0) q.Exts.Add(e.Trim().TrimStart('*', '.'));
                         continue;
                     case "kind":
+                        // "type:image" is a kind; "type:png" / "type:gif,mp4" are extensions
                         if (Kinds.Names.TryGetValue(val, out var k)) q.Kind = k;
+                        else foreach (var e in val.Split(',', ';')) if (e.Trim().Length > 0) q.Exts.Add(e.Trim().TrimStart('*', '.').ToLowerInvariant());
                         continue;
                     case "in":
                         q.ScopeText = val; continue;
@@ -131,7 +133,12 @@ public sealed class SearchQuery
             if (lower.Length >= 2 && (lower[0] == '>' || lower[0] == '<')) { if (ParseSize(lower, q)) continue; }
             if (lower.StartsWith("*.") && lower.Length > 2 && lower.IndexOf('.', 2) < 0) { q.Exts.Add(lower[2..]); continue; }
             if (lower.Length >= 2 && lower.Length <= 6 && lower[0] == '.' && lower.IndexOf('.', 1) < 0 && char.IsLetterOrDigit(lower[1])) { q.Exts.Add(lower[1..]); continue; }
-            if (lower[0] == '-' && lower.Length > 1) { q.Excludes.Add(Fold.Str(lower[1..])); continue; }
+            // "-word" excludes; "-512" (a dash before a digit, like "Alchemy-512") is part of a name, so it is searched
+            if (lower[0] == '-' && lower.Length > 1)
+            {
+                if (char.IsDigit(lower[1])) { q.Tokens.Add(Fold.Str(lower[1..])); continue; }
+                q.Excludes.Add(Fold.Str(lower[1..])); continue;
+            }
             if (lower.Contains('\\') || lower.Contains('/'))
             {
                 var parts = lower.Split('\\', '/').Where(p => p.Length > 0).Select(Fold.Str).ToArray();
@@ -142,7 +149,21 @@ public sealed class SearchQuery
             var f = Fold.Str(lower.Replace("*", ""));
             if (f.Length > 0) q.Tokens.Add(f);
         }
+        // only "-word" terms and nothing to search for: the dash is part of a name ("-final"), not an exclusion
+        if (q.Tokens.Count == 0 && q.PathTokens.Count == 0 && q.Excludes.Count > 0)
+        {
+            foreach (var x in q.Excludes) q.Tokens.Add(x);
+            q.Excludes.Clear();
+        }
         return q;
+    }
+
+    /// <summary>"type : png", "type :png", "type: png" -> "type:png" (only for known filter words, so "a : b" stays as it is).</summary>
+    static string JoinFilterColons(string s)
+    {
+        if (s.IndexOf(':') < 0) return s;
+        return System.Text.RegularExpressions.Regex.Replace(s, @"(?<![\w])([\p{L}]+)\s*:\s*(?=\S)",
+            m => FilterKeys.ContainsKey(m.Groups[1].Value.ToLowerInvariant()) ? m.Groups[1].Value + ":" : m.Value);
     }
 
     static IEnumerable<string> SplitTokens(string s)

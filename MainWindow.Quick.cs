@@ -53,6 +53,8 @@ public partial class MainWindow
                 Open = (n, q) => { RememberQuick(n, q); FileOps.Open(n.FullPath); },
                 Reveal = (n, q) => { RememberQuick(n, q); FileOps.ShowInExplorer(n.FullPath); },
                 RecentQueries = () => _settings.Recent,
+                Pins = () => _settings.QuickPins ??= Settings.DefaultQuickPins(),
+                PinsChanged = () => { if (!TestRun) _settings.Save(); },
                 LaunchApp = (a, q, mode) =>
                 {
                     bool ok = mode == 0 ? AppIndex.Open(a) : AppIndex.Launch(a, admin: mode == 2);

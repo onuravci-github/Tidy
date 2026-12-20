@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -29,12 +30,17 @@ public sealed class QuickSearchWindow : Window
     public Action<string> RememberQuery;       // remember the typed search
     public Action ClearHistory;                // clear recent searches and recently opened items
     public Action<AppEntry, string, int> LaunchApp;  // (app, query, mode) 0: open or switch to the open window · 1: new window · 2: as administrator
+    public Func<List<string>> Pins;            // pinned apps beside the box: "app:<id>" keys or file paths (.exe, .lnk…), in order
+    public Action PinsChanged;                 // save the pinned list
+    public bool StayOpen;                      // test screenshots: losing focus does not close it
 
     const int TileCount = 4, RowCount = 6, AppMax = 5;
+    const int MoreRows = 40;   // a typed search lists this many in the scrollable "other results" (6 visible at once)
     readonly TextBox _box;
     readonly TextBlock _hint;
     readonly UniformGrid _tiles = new() { Rows = 1, Columns = TileCount };
     readonly StackPanel _rows = new();
+    readonly ScrollViewer _rowsScroll;
     readonly TextBlock _tilesTitle, _rowsTitle, _info;
     readonly Border _results;
     readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(35) };
@@ -47,6 +53,13 @@ public sealed class QuickSearchWindow : Window
     string _draft = "";                        // unfinished search left when the window was closed
     readonly WrapPanel _recentChips = new() { Margin = new Thickness(12, 0, 12, 4) };
     FrameworkElement _recentTitle;
+    const int PinMax = 8, PinRow = 3;          // pinned squares: up to 3 in a row right of the box, the rest in a column going up the right edge
+    readonly StackPanel _pinH = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    readonly StackPanel _pinV = new() { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Right };
+    readonly TextBlock _keys;
+    readonly Border _boxBorder;
+    bool _dropped;                             // a file was dropped while the button was held in another window
+    readonly DispatcherTimer _holdTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
 
     static Brush B(string k) => (Brush)Application.Current.FindResource(k);
     static readonly Brush HlFg = Freeze(new SolidColorBrush(Color.FromRgb(0xB8, 0xAE, 0xFF)));
@@ -89,7 +102,8 @@ public sealed class QuickSearchWindow : Window
         resPanel.Children.Add(_recentTitle);
         resPanel.Children.Add(_recentChips);
         resPanel.Children.Add(_rowsTitle);
-        resPanel.Children.Add(_rows);
+        _rowsScroll = new ScrollViewer { Content = _rows, MaxHeight = 46 * RowCount, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        resPanel.Children.Add(_rowsScroll);
         resPanel.Children.Add(_tilesTitle);
         resPanel.Children.Add(_tiles);
         resPanel.Children.Add(_appsTitle);
@@ -105,7 +119,7 @@ public sealed class QuickSearchWindow : Window
         _box = new TextBox { Style = (Style)Application.Current.FindResource("PlainTextBox"), FontSize = 16, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         _hint = new TextBlock { Text = Loc.T("qs.hint"), Foreground = B("TextFaint"), FontSize = 16, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Margin = new Thickness(2, 0, 0, 0) };
         var icon = new TextBlock { Text = "\uE721", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 16, Foreground = B("AccentHover"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 12, 0) };
-        var keys = new TextBlock { Text = Loc.T("qs.keys"), Foreground = B("TextFaint"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+        var keys = _keys = new TextBlock { Text = Loc.T("qs.keys"), Foreground = B("TextFaint"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
         var boxGrid = new Grid { Height = 54 };
         boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -114,18 +128,34 @@ public sealed class QuickSearchWindow : Window
         Grid.SetColumn(_hint, 1); boxGrid.Children.Add(_hint);
         Grid.SetColumn(_box, 1); boxGrid.Children.Add(_box);
         Grid.SetColumn(keys, 2); boxGrid.Children.Add(keys);
-        var boxBorder = new Border { Background = B("Bg2"), CornerRadius = new CornerRadius(12), BorderBrush = B("Accent"), BorderThickness = new Thickness(1.5), Child = boxGrid };
-
-        var stack = new StackPanel { Margin = new Thickness(14) };
+        var boxBorder = _boxBorder = new Border { Background = B("Bg2"), CornerRadius = new CornerRadius(12), BorderBrush = B("Accent"), BorderThickness = new Thickness(1.5), Child = boxGrid };
+        // results + box on the left; pinned apps as a vertical column of squares on the right (a minimal start menu)
+        var boxRow = new Grid();
+        boxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        boxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        boxRow.Children.Add(boxBorder);
+        Grid.SetColumn(_pinH, 1); boxRow.Children.Add(_pinH);
+        var stack = new Grid { Margin = new Thickness(14) };
+        stack.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        stack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         stack.Children.Add(_results);
-        stack.Children.Add(boxBorder);
+        Grid.SetColumn(_pinV, 1); stack.Children.Add(_pinV);
+        Grid.SetRow(boxRow, 1); Grid.SetColumnSpan(boxRow, 2); stack.Children.Add(boxRow);
         stack.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.55, Color = Colors.Black };
         Content = stack;
 
         _box.TextChanged += (s, e) => { _hint.Visibility = _box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; _timer.Stop(); _timer.Start(); };
         _timer.Tick += (s, e) => { _timer.Stop(); RunQuery(); };
         PreviewKeyDown += OnKey;
-        Deactivated += (s, e) => { if (!_menuOpen) HideNow(); };
+        Deactivated += (s, e) => OnDeactivated();
+        _holdTimer.Tick += (s, e) => HoldTick();
+        // drop an .exe / .lnk (or any file) to pin it; drag a pinned square to reorder
+        AllowDrop = true;
+        PreviewDragOver += OnDragOver;
+        PreviewDragEnter += OnDragOver;
+        PreviewDrop += OnDrop;
         SizeChanged += (s, e) => Place();
     }
 
@@ -253,6 +283,7 @@ public sealed class QuickSearchWindow : Window
             bool on = k == _sel;
             if (kind != 0) { b.BorderBrush = on ? B("Accent") : Brushes.Transparent; b.Background = on ? B("AccentSoft") : B("Bg2"); }
             else b.Background = on ? B("AccentSoft") : Brushes.Transparent;
+            if (on && kind == 0) b.BringIntoView();   // arrow keys scroll the list
         }
     }
 
@@ -283,6 +314,7 @@ public sealed class QuickSearchWindow : Window
                 m.Items.Add(MI(Loc.T("qs.menu.location"), "\uEC50", () => Act(r, true), "Ctrl+Enter"));
                 m.Items.Add(MI(Loc.T("qs.menu.copypath"), "\uE8C8", () => { try { Clipboard.SetText(a.ExePath); } catch { } HideNow(acted: true); }));
             }
+            AddPinItem(m, a.Key, MI);
             OpenMenu(m);
             return;
         }
@@ -294,6 +326,7 @@ public sealed class QuickSearchWindow : Window
         m.Items.Add(new Separator());
         if (ShowInMap != null) m.Items.Add(MI(Loc.T("qs.menu.showinmap"), "\uE9F9", () => { HideNow(acted: true); ShowInMap(n); }));
         if (VirusScan != null) m.Items.Add(MI(Loc.T("qs.menu.virusscan"), "\uEA18", () => { HideNow(acted: true); VirusScan(n); }));
+        AddPinItem(m, n.FullPath, MI);
         OpenMenu(m);
     }
 
@@ -335,7 +368,7 @@ public sealed class QuickSearchWindow : Window
     // ---------- open / close ----------
 
     /// <summary>Refreshes the results in the open window when the search index is rebuilt.</summary>
-    public void Refresh() { if (IsVisible) RunQuery(); }
+    public void Refresh() { if (IsVisible) { RenderPins(); RunQuery(); } }
 
     /// <summary>Open the window (close it if open).</summary>
     public void Toggle()
@@ -349,6 +382,7 @@ public sealed class QuickSearchWindow : Window
         if (!IsVisible) Show();
         // restore the unfinished search (selected: typing replaces it automatically)
         if (_box.Text.Length == 0 && _draft.Length > 0) _box.Text = _draft;
+        RenderPins();
         Place();
         Activate();
         TrayIcon.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle);
@@ -504,7 +538,7 @@ public sealed class QuickSearchWindow : Window
             return;
         }
         var idx = Index();
-        var (hits, total) = await Task.Run(() => { var r = idx.Query(q, TileCount + RowCount, out int t, out _, out _); return (r, t); });
+        var (hits, total) = await Task.Run(() => { var r = idx.Query(q, TileCount + MoreRows, out int t, out _, out _); return (r, t); });
         if (seq != _seq) return;
         // apps and settings in a separate row (chips with small icons); files in the cards and the list
         var fav = Recent?.Invoke()?.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -577,12 +611,203 @@ public sealed class QuickSearchWindow : Window
         _appsTitle.Visibility = _apps.Visibility = apps.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _tilesTitle.Text = recent ? Loc.T("qs.recent.files") : Loc.T("qs.best");
         _tilesTitle.Visibility = _tiles.Visibility = nt > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _rowsTitle.Visibility = _rows.Visibility = rest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _rowsTitle.Visibility = _rowsScroll.Visibility = rest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _info.Text = info;
         _results.Visibility = rows.Count > 0 || apps.Count > 0 || _box.Text.Length > 0 || _recentChips.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         // what Enter opens: a strongly matching app, otherwise the best file card, otherwise the first app
+        Dispatcher.BeginInvoke(() => _rowsScroll.ScrollToBottom(), DispatcherPriority.Loaded);   // the best of the list sits at the bottom, next to the cards
         Select(appFirst && firstApp >= 0 ? firstApp : nt > 0 ? 0 : firstApp >= 0 ? firstApp : 0);
         Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded);
+    }
+
+    // ---------- pinned apps beside the box (a minimal start menu) ----------
+
+    /// <summary>Turns a pinned key into something LaunchApp can open: an indexed app, or a file / shortcut / game exe.</summary>
+    static AppEntry PinEntry(string key)
+    {
+        if (key.StartsWith("app:", StringComparison.Ordinal))
+            return AppIndex.ByKey(key) ?? new AppEntry { Id = key[4..], Name = key[4..] };   // app list not loaded yet: still opens via the Apps folder
+        bool exe = key.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+        return new AppEntry { Id = key, Name = Path.GetFileNameWithoutExtension(key.TrimEnd('\\')) is { Length: > 0 } nm ? nm : key, Target = key, ExePath = exe ? key : null, IconPath = key };
+    }
+
+    bool IsPinned(string key) => Pins?.Invoke()?.Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) == true;
+
+    void AddPinItem(ContextMenu m, string key, Func<string, string, Action, string, MenuItem> mi)
+    {
+        if (Pins == null || key == null) return;
+        m.Items.Add(new Separator());
+        if (IsPinned(key)) m.Items.Add(mi(Loc.T("qs.pin.unpin"), "\uE77A", () => RemovePin(key), null));
+        else m.Items.Add(mi(Loc.T("qs.pin.add"), "\uE718", () => AddPin(key, -1), null));
+    }
+
+    /// <summary>Adds (or moves) a pin; at = -1 appends. False if the bar is full.</summary>
+    bool AddPin(string key, int at)
+    {
+        var list = Pins?.Invoke();
+        if (list == null || string.IsNullOrWhiteSpace(key)) return false;
+        int old = list.FindIndex(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+        if (old < 0 && list.Count >= PinMax)
+        {
+            _info.Text = Loc.F("qs.pin.full", PinMax);
+            _results.Visibility = Visibility.Visible;
+            return false;
+        }
+        if (old >= 0) { list.RemoveAt(old); if (at > old) at--; }
+        if (at < 0 || at > list.Count) at = list.Count;
+        list.Insert(at, key);
+        PinsChanged?.Invoke();
+        RenderPins();
+        return true;
+    }
+
+    void RemovePin(string key)
+    {
+        var list = Pins?.Invoke();
+        if (list == null) return;
+        list.RemoveAll(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+        PinsChanged?.Invoke();
+        RenderPins();
+    }
+
+    void RenderPins()
+    {
+        _pinH.Children.Clear(); _pinV.Children.Clear();
+        var list = Pins?.Invoke() ?? new List<string>();
+        for (int i = 0; i < list.Count; i++)
+        {
+            var el = PinTile(list[i]);
+            if (i < PinRow) { el.Margin = new Thickness(8, 0, 0, 0); _pinH.Children.Add(el); }
+            else { el.Margin = new Thickness(10, 0, 0, 8); _pinV.Children.Insert(0, el); }   // the column continues upward from the row's last square
+        }
+        // with pins the box is narrower: the key hints move into the box's tooltip
+        _keys.Visibility = list.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        _boxBorder.ToolTip = list.Count > 0 ? _keys.Text : null;
+    }
+
+    FrameworkElement PinTile(string key)
+    {
+        var a = PinEntry(key);
+        var img = new Image { Width = 28, Height = 28, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        var glyph = new TextBlock { Text = "\uE7AC", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 15, Foreground = B("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var g = new Grid();
+        g.Children.Add(glyph); g.Children.Add(img);
+        void Set(Pic p) { img.Source = p.Image; glyph.Visibility = Visibility.Collapsed; }
+        var c = Thumbs.Cached(a.IconSource, 64, false);
+        if (c != null) Set(c); else Thumbs.Request(a.IconSource, 64, 64, false, p => Dispatcher.BeginInvoke(() => Set(p)));
+        var b = new Border
+        {
+            Width = 48, Height = 48, CornerRadius = new CornerRadius(10), Background = B("Bg2"), BorderBrush = B("Bg4"), BorderThickness = new Thickness(1),
+            Child = g, Cursor = Cursors.Hand, Tag = key, ToolTip = a.Name + "\n" + Loc.T("qs.pin.tip"),
+        };
+        ToolTipService.SetInitialShowDelay(b, 250);
+        b.MouseEnter += (s, e) => { b.Background = B("AccentSoft"); b.BorderBrush = B("Accent"); };
+        b.MouseLeave += (s, e) => { b.Background = B("Bg2"); b.BorderBrush = B("Bg4"); };
+        Point down = default; bool pressed = false;
+        b.MouseLeftButtonDown += (s, e) => { down = e.GetPosition(this); pressed = true; e.Handled = true; };
+        b.MouseMove += (s, e) =>
+        {
+            if (!pressed || e.LeftButton != MouseButtonState.Pressed) return;
+            var d = e.GetPosition(this) - down;
+            if (Math.Abs(d.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(d.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            pressed = false;
+            b.Opacity = 0.45;
+            try { DragDrop.DoDragDrop(b, new DataObject(PinFormat, key), DragDropEffects.Move); }
+            finally { b.Opacity = 1; }
+        };
+        b.MouseLeftButtonUp += (s, e) =>
+        {
+            if (!pressed) return;
+            pressed = false;
+            e.Handled = true;
+            var q = _box.Text;
+            HideNow(acted: true);
+            LaunchApp?.Invoke(PinEntry(key), q, 0);   // resolved again: the app list may have loaded meanwhile
+        };
+        b.MouseRightButtonUp += (s, e) => { ShowPinMenu(key, b); e.Handled = true; };
+        return b;
+    }
+
+    void ShowPinMenu(string key, FrameworkElement target)
+    {
+        var a = PinEntry(key);
+        var m = new ContextMenu { PlacementTarget = target, Placement = PlacementMode.MousePoint };
+        MenuItem MI(string text, string glyph, Action act)
+        {
+            var mi = new MenuItem { Header = text, Icon = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 13 } };
+            mi.Click += (s, e) => act();
+            return mi;
+        }
+        m.Items.Add(new MenuItem { Header = a.Name, IsEnabled = false });
+        m.Items.Add(MI(Loc.T("qs.menu.open"), "\uE8E5", () => { HideNow(acted: true); LaunchApp?.Invoke(PinEntry(key), "", 0); }));
+        if (a.ExePath != null) m.Items.Add(MI(Loc.T("qs.menu.admin"), "\uE7EF", () => { HideNow(acted: true); LaunchApp?.Invoke(PinEntry(key), "", 2); }));
+        var file = a.ExePath ?? (a.Target != null && (File.Exists(a.Target) || Directory.Exists(a.Target)) ? a.Target : null);
+        if (file != null) m.Items.Add(MI(Loc.T("qs.menu.location"), "\uEC50", () => { HideNow(acted: true); FileOps.ShowInExplorer(file); }));
+        m.Items.Add(new Separator());
+        m.Items.Add(MI(Loc.T("qs.pin.remove"), "\uE74D", () => RemovePin(key)));
+        OpenMenu(m);
+    }
+
+    const string PinFormat = "TidyPin";
+
+    void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(PinFormat) ? DragDropEffects.Move
+            : e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    void OnDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        // target: the pinned square under the cursor (insert before it), otherwise the end of the list
+        int at = -1;
+        for (var d = e.OriginalSource as DependencyObject; d != null; d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (d is Border { Tag: string k } && (_pinH.Children.Contains((UIElement)d) || _pinV.Children.Contains((UIElement)d)))
+            {
+                at = Pins?.Invoke()?.FindIndex(x => string.Equals(x, k, StringComparison.OrdinalIgnoreCase)) ?? -1;
+                // after it: right half in the row, upper half in the column (the column's order runs upward)
+                var pos = e.GetPosition((IInputElement)d); var fe = (FrameworkElement)d;
+                if (at >= 0 && (_pinH.Children.Contains(fe) ? pos.X > fe.ActualWidth / 2 : pos.Y < fe.ActualHeight / 2)) at++;
+                break;
+            }
+        if (e.Data.GetData(PinFormat) is string key) { AddPin(key, at); return; }
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            _dropped = true;
+            foreach (var f in files.Where(f => File.Exists(f) || Directory.Exists(f)))
+            {
+                if (!AddPin(f, at)) break;
+                if (at >= 0) at++;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Losing focus closes the window, except while the mouse button is held in another window: that may be a file being
+    /// dragged in from Explorer or the desktop. The decision waits until the button is released.
+    /// </summary>
+    void OnDeactivated()
+    {
+        if (_menuOpen || StayOpen) return;
+        if ((GetAsyncKeyState(0x01) & 0x8000) != 0) { _dropped = false; _holdTimer.Start(); return; }
+        HideNow();
+    }
+
+    void HoldTick()
+    {
+        if ((GetAsyncKeyState(0x01) & 0x8000) != 0) return;
+        _holdTimer.Stop();
+        if (IsActive || !IsVisible) return;
+        if (_dropped)
+        {
+            _dropped = false;
+            Activate();
+            TrayIcon.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+            _box.Focus();
+        }
+        else HideNow();
     }
 
     // ---------- multiple monitors ----------
@@ -592,4 +817,5 @@ public sealed class QuickSearchWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, int flags);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr h, ref MONITORINFO mi);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 }

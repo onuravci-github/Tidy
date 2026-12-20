@@ -167,6 +167,14 @@ public sealed class Settings
     public string QuickKey { get; set; } = "AltS";
     /// <summary>Whether to show the colored box map (treemap) in disk analysis (off by default).</summary>
     public bool ShowMap { get; set; }
+    /// <summary>Apps pinned beside the quick-search box, in order: "app:&lt;id&gt;" keys or file paths. Null until first use (then the defaults).</summary>
+    public List<string> QuickPins { get; set; }
+    public static List<string> DefaultQuickPins() => new()
+    {
+        "app:windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",   // Settings
+        "app:Microsoft.Windows.Explorer",                                                            // File Explorer
+        "app:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",                                         // Calculator
+    };
 
     /// <summary>UI language: "" (follow Windows), "en" or "tr".</summary>
     public string Language { get; set; } = "";

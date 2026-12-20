@@ -350,7 +350,9 @@ public static class AppIndex
             if (admin && a.ExePath != null)
                 Process.Start(new ProcessStartInfo(a.ExePath) { UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(a.ExePath) });
             else if (a.Target != null)
-                Process.Start(new ProcessStartInfo(a.Target) { UseShellExecute = true, Arguments = a.Args ?? "" });
+                Process.Start(new ProcessStartInfo(a.Target) { UseShellExecute = true, Arguments = a.Args ?? "",
+                    // pinned game exes etc. expect to start in their own folder
+                    WorkingDirectory = a.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(a.Target) : "" });
             else if (a.Id.Contains("://"))
                 Process.Start(new ProcessStartInfo(a.Id) { UseShellExecute = true }); // game shortcuts like steam://rungameid/…
             else

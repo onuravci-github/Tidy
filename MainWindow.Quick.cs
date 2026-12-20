@@ -1,3 +1,4 @@
+using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using Tidy.Care;
@@ -11,6 +12,31 @@ namespace Tidy;
 public partial class MainWindow
 {
     QuickSearchWindow _quick;
+    /// <summary>How long a hidden Alt+S window is kept for a quick reopen before it is closed and its memory returned.</summary>
+    internal static TimeSpan QuickReleaseDelay = TimeSpan.FromSeconds(45);
+    DispatcherTimer _quickRelease;
+    string _quickDraft = "";
+
+    /// <summary>The Alt+S window was hidden: after a while close it (its pictures and layout are ~100 MB) and trim.</summary>
+    void QuickHidden()
+    {
+        _quickRelease ??= new DispatcherTimer();
+        _quickRelease.Stop();
+        _quickRelease.Interval = QuickReleaseDelay;
+        _quickRelease.Tick -= QuickReleaseTick;
+        _quickRelease.Tick += QuickReleaseTick;
+        _quickRelease.Start();
+    }
+
+    void QuickReleaseTick(object s, EventArgs e)
+    {
+        _quickRelease.Stop();
+        if (_quick == null || _quick.IsVisible) return;
+        _quickDraft = _quick.Draft;
+        _quick.Close();
+        _quick = null;
+        if (!IsVisible || WindowState == WindowState.Minimized) TrimMemory();
+    }
     bool _quickOk;
 
     // key: internal key written to settings (not translated) · label: display name
@@ -74,6 +100,7 @@ public partial class MainWindow
                 RememberQuery = q => { if (TestRun) return; _settings.AddRecent(q); _settings.Save(); },
                 ShowInMap = n => { _openedByHotkey = false; BringToFront(false); ShowInMap(n); },
                 VirusScan = n => { _openedByHotkey = false; BringToFront(false); VirusScan(n); },
+                Draft = _quickDraft,
                 OpenFull = q =>
                 {
                     _openedByHotkey = true;
@@ -83,12 +110,17 @@ public partial class MainWindow
                 },
             };
         }
+        _quickRelease?.Stop();
+        _quick.IsVisibleChanged -= QuickVisibleChanged;
+        _quick.IsVisibleChanged += QuickVisibleChanged;
         // refresh the index if it got dirty while in the tray (results come instantly from the old index, then update)
         if (_indexDirty && _drives.All(d => d.Scanner == null)) RebuildIndex(rerun: false);
         // app list (refreshed every 10 minutes to pick up newly installed programs)
         AppIndex.Refresh(TimeSpan.FromMinutes(10), () => _quick?.Refresh());
         _quick.Toggle();
     }
+
+    void QuickVisibleChanged(object s, DependencyPropertyChangedEventArgs e) { if (!(bool)e.NewValue) QuickHidden(); else _quickRelease?.Stop(); }
 
     void RememberQuick(Node n, string q)
     {

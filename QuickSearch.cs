@@ -52,6 +52,8 @@ public sealed class QuickSearchWindow : Window
     int _sel = -1, _seq;
     bool _menuOpen;
     string _draft = "";                        // unfinished search left when the window was closed
+    /// <summary>The unfinished search, kept by the main window when this window is closed to save memory.</summary>
+    public string Draft { get => _draft; set => _draft = value ?? ""; }
     readonly WrapPanel _recentChips = new() { Margin = new Thickness(12, 0, 12, 4) };
     FrameworkElement _recentTitle;
     const int PinMax = 8, PinRow = 3;          // pinned squares: up to 3 in a row right of the box, the rest in a column going up the right edge

@@ -43,6 +43,9 @@ public static class Thumbs
     /// Requests a preview: if <paramref name="tryThumb"/>, the real thumbnail first, otherwise the program's icon
     /// (at <paramref name="iconSize"/>). When ready, <paramref name="done"/> is called on the UI thread.
     /// </summary>
+    /// <summary>Lets an earlier failed load be tried again (pinned app icons: the shell sometimes fails while busy).</summary>
+    public static void Unfail(string path, int size, bool tryThumb) { lock (_lock) _failed.Remove(Key(path, size, tryThumb)); }
+
     public static void Request(string path, int size, int iconSize, bool tryThumb, Action<Pic> done)
     {
         var key = Key(path, size, tryThumb);

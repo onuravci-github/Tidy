@@ -61,7 +61,7 @@ public partial class MainWindow
                     if (!ok && mode != 2) Status.Text = Loc.F("quick.app.failed", a.Name); // declining the admin prompt is not an error
                     if (TestRun) return;
                     if (!string.IsNullOrWhiteSpace(q)) _settings.AddRecent(q);
-                    _settings.AddFavored(a.Key);
+                    if (!a.Id.StartsWith("run:", StringComparison.Ordinal)) _settings.AddFavored(a.Key);   // typed paths/commands are not remembered as apps
                     _settings.Save();
                 },
                 ClearHistory = () =>

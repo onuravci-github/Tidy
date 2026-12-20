@@ -65,6 +65,7 @@ public sealed class QuickSearchWindow : Window
     static readonly Brush HlFg = Freeze(new SolidColorBrush(Color.FromRgb(0xB8, 0xAE, 0xFF)));
     static readonly Brush HlBg = Freeze(new SolidColorBrush(Color.FromRgb(0x2A, 0x25, 0x52)));
     static Brush Freeze(SolidColorBrush b) { b.Freeze(); return b; }
+    static readonly Brush PinHover = Freeze(new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)));
 
     public QuickSearchWindow()
     {
@@ -112,7 +113,7 @@ public sealed class QuickSearchWindow : Window
         _results = new Border
         {
             Background = B("Bg1"), CornerRadius = new CornerRadius(12), BorderBrush = B("Bg4"), BorderThickness = new Thickness(1),
-            Child = resPanel, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, Padding = new Thickness(0, 4, 0, 0),
+            Child = resPanel, Margin = new Thickness(0, 0, 0, 8), VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed, Padding = new Thickness(0, 4, 0, 0),
         };
 
         // --- search box (at the bottom) ---
@@ -505,6 +506,7 @@ public sealed class QuickSearchWindow : Window
             // apps are found even while the file index isn't ready
             var appsOnly = AppIndex.Search(text, AppMax, Recent?.Invoke()?.ToHashSet(StringComparer.OrdinalIgnoreCase))
                 .Select(a => HitRow.FromApp(a.app, a.pos, a.len)).ToList();
+            if (RunRow(text) is HitRow run0) appsOnly.Insert(0, run0);
             Fill(Array.Empty<HitRow>(), appsOnly, Loc.T("qs.info.scanning"), false, true);
             return;
         }
@@ -547,6 +549,8 @@ public sealed class QuickSearchWindow : Window
         // Enter: a strongly matching app if there is one ("paint", "task manager"), otherwise the best file; weak hints
         // like "log" don't steal the Enter of someone searching for a file
         bool appFirst = apps.Count > 0 && apps[0].strong;
+        // a path (%temp%, C:\…, shell:startup) or a command (shutdown -s -t 60, >ipconfig): first, and Enter runs it
+        if (RunRow(text) is HitRow run) { appRows.Insert(0, run); appFirst = true; }
         var fileRows = hits.Select(h => HitRow.From(h.Node, h.Score, h.MatchPos, h.MatchLen)).ToList();
         int files = fileRows.Count;
         string info = files + appRows.Count == 0 ? Loc.T("qs.info.none")
@@ -588,9 +592,9 @@ public sealed class QuickSearchWindow : Window
         }
         // fill empty card slots with invisible padding (so cards always keep the same width)
         for (int i = nt; i < TileCount; i++) _tiles.Children.Add(new Border { Margin = new Thickness(0, 0, 6, 0) });
-        // other results: list (the most relevant closest to the cards, i.e. at the bottom)
+        // other results: an ordinary list, the most relevant at the top
         var rest = rows.Skip(nt).ToList();
-        for (int i = rest.Count - 1; i >= 0; i--)
+        for (int i = 0; i < rest.Count; i++)
         {
             var el = Row(rest[i]);
             Hook(el, rest[i]);
@@ -615,9 +619,71 @@ public sealed class QuickSearchWindow : Window
         _info.Text = info;
         _results.Visibility = rows.Count > 0 || apps.Count > 0 || _box.Text.Length > 0 || _recentChips.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         // what Enter opens: a strongly matching app, otherwise the best file card, otherwise the first app
-        Dispatcher.BeginInvoke(() => _rowsScroll.ScrollToBottom(), DispatcherPriority.Loaded);   // the best of the list sits at the bottom, next to the cards
+        _rowsScroll.ScrollToTop();   // a new search starts from the top of the list
         Select(appFirst && firstApp >= 0 ? firstApp : nt > 0 ? 0 : firstApp >= 0 ? firstApp : 0);
         Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded);
+    }
+
+    // ---------- Run box behaviour: paths and commands, like Win+R ----------
+
+    /// <summary>
+    /// "%temp%", "C:\Windows", "shell:startup" → open that location. "shutdown -s -t 60" (a program on the PATH followed by arguments)
+    /// → run it. ">dir" → run in a command prompt that stays open. Null when the text is neither.
+    /// </summary>
+    static HitRow RunRow(string text)
+    {
+        var t = text?.Trim() ?? "";
+        if (t.Length < 2) return null;
+        AppEntry e = null;
+        if (t[0] == '>')
+        {
+            var c = t[1..].Trim();
+            if (c.Length == 0) return null;
+            e = new AppEntry { Name = c, Target = Path.Combine(Environment.SystemDirectory, "cmd.exe"), Args = "/k " + c, Kind = Loc.T("qs.run.cmd") };
+        }
+        else if (t.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            e = new AppEntry { Name = t, Target = "explorer.exe", Args = "\"" + t + "\"", Kind = Loc.T("qs.run.path"), IconPath = "explorer.exe" };
+        else
+        {
+            var p = Environment.ExpandEnvironmentVariables(t.Trim('"'));
+            bool looksPath = t.Contains('%') || p.Contains('\\') || p.Contains(':');
+            if (looksPath && !p.Contains('%') && (Directory.Exists(p) || File.Exists(p)))
+                e = new AppEntry { Name = t, Target = p, Kind = Loc.T("qs.run.path") + " · " + p, IconPath = p };
+            else if (!looksPath || t.Contains(' '))
+            {
+                // program + arguments: only when the first word is a real program on the PATH (shutdown, ping, notepad…)
+                var (cmd, args) = SplitCommand(t);
+                if (args.Length > 0 && FindOnPath(cmd) is string exe)
+                    e = new AppEntry { Name = t, Target = exe, Args = args, ExePath = exe, Kind = Loc.T("qs.run.cmd") + " · " + exe, IconPath = exe };
+            }
+        }
+        if (e == null) return null;
+        e.Id = "run:" + t;
+        e.Name = (e.Kind.StartsWith(Loc.T("qs.run.path")) ? Loc.T("qs.run.path") : Loc.T("qs.run.cmd")) + ": " + e.Name;
+        var r = HitRow.FromApp(e);
+        r.Icon = "\uE756";   // command glyph until the real icon arrives
+        return r;
+    }
+
+    static (string cmd, string args) SplitCommand(string t)
+    {
+        if (t.StartsWith('"')) { int q = t.IndexOf('"', 1); if (q > 0) return (t[1..q], t[(q + 1)..].Trim()); }
+        int sp = t.IndexOf(' ');
+        return sp < 0 ? (t, "") : (t[..sp], t[(sp + 1)..].Trim());
+    }
+
+    static string FindOnPath(string cmd)
+    {
+        if (cmd.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return null;
+        var exts = Path.HasExtension(cmd) ? new[] { "" } : (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").Split(';', StringSplitOptions.RemoveEmptyEntries);
+        if (Path.IsPathRooted(cmd)) return exts.Select(x => cmd + x).FirstOrDefault(File.Exists);
+        var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).Prepend(Environment.SystemDirectory);
+        foreach (var d in dirs)
+            foreach (var x in exts)
+            {
+                try { var f = Path.Combine(Environment.ExpandEnvironmentVariables(d.Trim()), cmd + x); if (File.Exists(f)) return f; } catch { }
+            }
+        return null;
     }
 
     // ---------- pinned apps beside the box (a minimal start menu) ----------
@@ -688,22 +754,37 @@ public sealed class QuickSearchWindow : Window
     FrameworkElement PinTile(string key)
     {
         var a = PinEntry(key);
-        var img = new Image { Width = 28, Height = 28, Stretch = Stretch.Uniform };
+        var img = new Image { Width = 42, Height = 42, Stretch = Stretch.Uniform,
+            // a soft shadow keeps light icons readable on any wallpaper
+            Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1.5, Opacity = 0.6, Color = Colors.Black } };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-        var glyph = new TextBlock { Text = "\uE7AC", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 15, Foreground = B("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var glyph = new TextBlock { Text = "\uE71D", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 22, Foreground = B("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var g = new Grid();
         g.Children.Add(glyph); g.Children.Add(img);
         void Set(Pic p) { img.Source = p.Image; glyph.Visibility = Visibility.Collapsed; }
         var c = Thumbs.Cached(a.IconSource, 64, false);
-        if (c != null) Set(c); else Thumbs.Request(a.IconSource, 64, 64, false, p => Dispatcher.BeginInvoke(() => Set(p)));
+        if (c != null) Set(c);
+        else
+        {
+            void Ask() { Thumbs.Unfail(a.IconSource, 64, false); Thumbs.Request(a.IconSource, 64, 64, false, p => Dispatcher.BeginInvoke(() => Set(p))); }
+            Ask();
+            // a load can fail or be pushed out of the queue while the results load many thumbnails: try again shortly
+            var retry = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+            int tries = 0;
+            retry.Tick += (s, e) => { if (img.Source != null || ++tries > 4 || !IsVisible) { retry.Stop(); return; } Ask(); };
+            retry.Start();
+        }
         var b = new Border
         {
-            Width = 48, Height = 48, CornerRadius = new CornerRadius(10), Background = B("Bg2"), BorderBrush = B("Bg4"), BorderThickness = new Thickness(1),
+            // no box: just the icon; hover shows a faint backdrop and a slight zoom
+            Width = 52, Height = 52, CornerRadius = new CornerRadius(12), Background = Brushes.Transparent,
+            RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1),
             Child = g, Cursor = Cursors.Hand, Tag = key, ToolTip = a.Name + "\n" + Loc.T("qs.pin.tip"),
         };
         ToolTipService.SetInitialShowDelay(b, 250);
-        b.MouseEnter += (s, e) => { b.Background = B("AccentSoft"); b.BorderBrush = B("Accent"); };
-        b.MouseLeave += (s, e) => { b.Background = B("Bg2"); b.BorderBrush = B("Bg4"); };
+        void Zoom(double z) { var st = (ScaleTransform)b.RenderTransform; var an = new System.Windows.Media.Animation.DoubleAnimation(z, TimeSpan.FromMilliseconds(110)); st.BeginAnimation(ScaleTransform.ScaleXProperty, an); st.BeginAnimation(ScaleTransform.ScaleYProperty, an); }
+        b.MouseEnter += (s, e) => { b.Background = PinHover; Zoom(1.1); };
+        b.MouseLeave += (s, e) => { b.Background = Brushes.Transparent; Zoom(1); };
         Point down = default; bool pressed = false;
         b.MouseLeftButtonDown += (s, e) => { down = e.GetPosition(this); pressed = true; e.Handled = true; };
         b.MouseMove += (s, e) =>

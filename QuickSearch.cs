@@ -32,6 +32,7 @@ public sealed class QuickSearchWindow : Window
     public Action<AppEntry, string, int> LaunchApp;  // (app, query, mode) 0: open or switch to the open window · 1: new window · 2: as administrator
     public Func<List<string>> Pins;            // pinned apps beside the box: "app:<id>" keys or file paths (.exe, .lnk…), in order
     public Action PinsChanged;                 // save the pinned list
+    public Action ConfirmShown;                // test hook: the risky-command confirmation is about to open
     public bool StayOpen;                      // test screenshots: losing focus does not close it
 
     const int TileCount = 4, RowCount = 6, AppMax = 5;
@@ -490,6 +491,12 @@ public sealed class QuickSearchWindow : Window
         if (h.App != null)
         {
             if (reveal && h.App.ExePath != null) { FileOps.ShowInExplorer(h.App.ExePath); return; }
+            // a typed command that can shut down or delete data: ask first (Cancel is the default)
+            if (h.App.Id?.StartsWith("run:", StringComparison.Ordinal) == true && RiskyCommand.Is(h.App.Id[4..]))
+            {
+                ConfirmShown?.Invoke();
+                if (!Dialog.Ask(null, Loc.T("qs.risky.title"), Loc.F("qs.risky.message", h.App.Id[4..]), Loc.T("qs.risky.ok"), true, cancelDefault: true)) return;
+            }
             LaunchApp?.Invoke(h.App, q, 0);
             return;
         }

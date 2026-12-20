@@ -9,13 +9,13 @@ namespace Tidy;
 /// <summary>A simple confirmation / information window that matches the app theme.</summary>
 public static class Dialog
 {
-    public static bool Ask(Window owner, string title, string message, string okText, bool danger, string detail = null)
-        => Show(owner, title, message, okText, Loc.T("dialog.cancel"), danger, detail);
+    public static bool Ask(Window owner, string title, string message, string okText, bool danger, string detail = null, bool cancelDefault = false)
+        => Show(owner, title, message, okText, Loc.T("dialog.cancel"), danger, detail, cancelDefault);
 
     public static void Info(Window owner, string title, string message)
         => Show(owner, title, message, Loc.T("dialog.ok"), null, false, null);
 
-    static bool Show(Window owner, string title, string message, string okText, string cancelText, bool danger, string detail)
+    static bool Show(Window owner, string title, string message, string okText, string cancelText, bool danger, string detail, bool cancelDefault = false)
     {
         var app = Application.Current;
         var w = new Window
@@ -52,13 +52,15 @@ public static class Dialog
         }
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         bool result = false;
+        Button cancelBtn = null;
         if (cancelText != null)
         {
             var cancel = new Button { Content = cancelText, MinWidth = 96, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
             cancel.Click += (s, e) => { result = false; w.Close(); };
             buttons.Children.Add(cancel);
+            cancelBtn = cancel;
         }
-        var ok = new Button { Content = okText, MinWidth = 110, IsDefault = true, Style = (Style)app.FindResource("AccentButton") };
+        var ok = new Button { Content = okText, MinWidth = 110, IsDefault = !(cancelDefault && cancelBtn != null), Style = (Style)app.FindResource("AccentButton") };
         if (danger) ok.Style = (Style)app.FindResource("DangerButton");
         ok.Click += (s, e) => { result = true; w.Close(); };
         buttons.Children.Add(ok);
@@ -67,8 +69,10 @@ public static class Dialog
         w.PreviewKeyDown += (s, e) =>
         {
             if (e.Key == Key.Escape) { result = false; w.Close(); e.Handled = true; }
-            else if (e.Key == Key.Enter) { result = true; w.Close(); e.Handled = true; }
+            // Enter answers with the default button (Cancel for risky actions; Tab moves to the other one)
+            else if (e.Key == Key.Enter) { result = Keyboard.FocusedElement == ok || (!(cancelDefault && cancelBtn != null) && Keyboard.FocusedElement != cancelBtn); w.Close(); e.Handled = true; }
         };
+        if (cancelDefault && cancelBtn != null) { cancelBtn.IsDefault = true; w.Loaded += (s, e) => cancelBtn.Focus(); }
         w.ShowDialog();
         return result;
     }

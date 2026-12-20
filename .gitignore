@@ -5,6 +5,7 @@
 !/.gitattributes
 !/LICENSE
 !/README.md
+!/README.tr.md
 !/Tidy.csproj
 !/Build.cmd
 !/Package.cmd

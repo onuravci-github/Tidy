@@ -14,9 +14,9 @@
     <Company>Creaps</Company>
     <Authors>Onur AVCI</Authors>
     <Copyright>© 2026 Onur AVCI</Copyright>
-    <Version>0.0.9</Version>
-    <FileVersion>0.0.9.0</FileVersion>
-    <InformationalVersion>0.0.9</InformationalVersion>
+    <Version>0.0.10</Version>
+    <FileVersion>0.0.10.0</FileVersion>
+    <InformationalVersion>0.0.10</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

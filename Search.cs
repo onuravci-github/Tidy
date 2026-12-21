@@ -80,6 +80,21 @@ public sealed class SearchQuery
     public bool OnlyFiles;
 
     public bool IsEmpty => Tokens.Count == 0 && PathTokens.Count == 0;
+    /// <summary>A type was typed: "type:image", "type:png", "ext:pdf", ".mp4"…</summary>
+    public bool HasTypeFilter => Kind != Kind.All || Exts.Count > 0;
+
+    /// <summary>
+    /// Adds a type picked with a chip (a kind, or one extension) unless a type was already typed by hand, which wins.
+    /// Returns whether it was added.
+    /// </summary>
+    public bool AddTypeFilter(Kind kind, string ext)
+    {
+        if (HasTypeFilter) return false;
+        if (!string.IsNullOrEmpty(ext)) Exts.Add(ext);
+        else Kind = kind;
+        return HasTypeFilter;
+    }
+
     public bool HasFilter => Exts.Count > 0 || Kind != Kind.All || MinSize >= 0 || MaxSize >= 0 || MinDate > 0 || Scope != null || ScopeText != null;
 
     static Dictionary<string, string> _filterKeys;
@@ -156,39 +171,6 @@ public sealed class SearchQuery
             q.Excludes.Clear();
         }
         return q;
-    }
-
-    static readonly System.Text.RegularExpressions.Regex WordRx = new(@"""[^""]*""?|\S+");
-
-    /// <summary>A "type:…" / "kind:…" / "tür:…" word (the kind filter, English or Turkish); val = what follows the colon.</summary>
-    static bool IsKindWord(string word, out string val)
-    {
-        val = null;
-        int c = word.IndexOf(':');
-        if (c <= 1 || c >= word.Length - 1) return false;
-        if (!FilterKeys.TryGetValue(word[..c].ToLowerInvariant(), out var f) || f != "kind") return false;
-        val = word[(c + 1)..];
-        return true;
-    }
-
-    /// <summary>The values of the kind filters in the text: "onur type:png" → ["png"], "tür:resim" → ["resim"].</summary>
-    public static List<string> KindFilters(string text)
-    {
-        var l = new List<string>();
-        if (string.IsNullOrWhiteSpace(text)) return l;
-        foreach (System.Text.RegularExpressions.Match m in WordRx.Matches(JoinFilterColons(text)))
-            if (IsKindWord(m.Value, out var v)) l.Add(v);
-        return l;
-    }
-
-    /// <summary>The text without its kind filters ("onur type:png" → "onur"); the other words keep their order.</summary>
-    public static string WithoutKindFilters(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return "";
-        var parts = new List<string>();
-        foreach (System.Text.RegularExpressions.Match m in WordRx.Matches(JoinFilterColons(text)))
-            if (!IsKindWord(m.Value, out _)) parts.Add(m.Value);
-        return string.Join(" ", parts);
     }
 
     /// <summary>"type : png", "type :png", "type: png" -> "type:png" (only for known filter words, so "a : b" stays as it is).</summary>

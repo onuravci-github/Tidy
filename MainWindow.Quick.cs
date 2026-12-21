@@ -101,10 +101,11 @@ public partial class MainWindow
                 ShowInMap = n => { _openedByHotkey = false; BringToFront(false); ShowInMap(n); },
                 VirusScan = n => { _openedByHotkey = false; BringToFront(false); VirusScan(n); },
                 Draft = _quickDraft,
-                OpenFull = q =>
+                OpenFull = (q, kind) =>
                 {
                     _openedByHotkey = true;
                     BringToFront(true);
+                    foreach (var rb in KindChips.Children.OfType<RadioButton>()) if ((string)rb.Tag == kind.ToString()) rb.IsChecked = true;
                     SearchBox.Text = q;
                     SearchBox.CaretIndex = q.Length;
                 },

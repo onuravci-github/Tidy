@@ -64,6 +64,20 @@ public sealed class QuickSearchWindow : Window
     bool _dropped;                             // a file was dropped while the button was held in another window
     readonly DispatcherTimer _holdTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
 
+    /// <summary>A type chip under the box: a kind ("type:image") or one extension ("type:png").</summary>
+    sealed record TypeChip(string LabelKey, string Glyph, Kind Kind, string Ext, string En, string Tr);
+    static readonly TypeChip[] TypeChips =
+    {
+        new("qs.type.image", "\uEB9F", Kind.Image, null, "image", "resim"),
+        new("qs.type.video", "\uE714", Kind.Video, null, "video", "video"),
+        new("qs.type.doc", "\uE8A5", Kind.Document, null, "doc", "belge"),
+        new("qs.type.audio", "\uE8D6", Kind.Audio, null, "audio", "ses"),
+        new("qs.type.png", null, Kind.All, "png", "png", "png"),
+        new("qs.type.folder", "\uE8B7", Kind.Folder, null, "folder", "klasör"),
+    };
+    readonly StackPanel _typeChips = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(46, 0, 12, 10) };
+    readonly List<(Border b, TextBlock glyph, TextBlock label, TypeChip chip)> _chipViews = new();
+
     static Brush B(string k) => (Brush)Application.Current.FindResource(k);
     static readonly Brush HlFg = Freeze(new SolidColorBrush(Color.FromRgb(0xB8, 0xAE, 0xFF)));
     static readonly Brush HlBg = Freeze(new SolidColorBrush(Color.FromRgb(0x2A, 0x25, 0x52)));
@@ -132,7 +146,13 @@ public sealed class QuickSearchWindow : Window
         Grid.SetColumn(_hint, 1); boxGrid.Children.Add(_hint);
         Grid.SetColumn(_box, 1); boxGrid.Children.Add(_box);
         Grid.SetColumn(keys, 2); boxGrid.Children.Add(keys);
-        var boxBorder = _boxBorder = new Border { Background = B("Bg2"), CornerRadius = new CornerRadius(12), BorderBrush = B("Accent"), BorderThickness = new Thickness(1.5), Child = boxGrid };
+        // type chips under the text: one click adds "type:…" so nobody has to type it
+        foreach (var c in TypeChips) _typeChips.Children.Add(MakeTypeChip(c));
+        var boxStack = new StackPanel();
+        boxGrid.Height = 50;
+        boxStack.Children.Add(boxGrid);
+        boxStack.Children.Add(_typeChips);
+        var boxBorder = _boxBorder = new Border { Background = B("Bg2"), CornerRadius = new CornerRadius(12), BorderBrush = B("Accent"), BorderThickness = new Thickness(1.5), Child = boxStack };
         // results + box on the left; pinned apps as a vertical column of squares on the right (a minimal start menu)
         var boxRow = new Grid();
         boxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -150,7 +170,7 @@ public sealed class QuickSearchWindow : Window
         stack.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.55, Color = Colors.Black };
         Content = stack;
 
-        _box.TextChanged += (s, e) => { _hint.Visibility = _box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; _timer.Stop(); _timer.Start(); };
+        _box.TextChanged += (s, e) => { _hint.Visibility = _box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; PaintTypeChips(); _timer.Stop(); _timer.Start(); };
         _timer.Tick += (s, e) => { _timer.Stop(); RunQuery(); };
         PreviewKeyDown += OnKey;
         Deactivated += (s, e) => OnDeactivated();
@@ -161,6 +181,77 @@ public sealed class QuickSearchWindow : Window
         PreviewDragEnter += OnDragOver;
         PreviewDrop += OnDrop;
         SizeChanged += (s, e) => Place();
+        PaintTypeChips();
+    }
+
+    // ---------- type chips (Images · Videos · Documents · Audio · PNG · Folders) ----------
+
+    FrameworkElement MakeTypeChip(TypeChip c)
+    {
+        // text only, so all six fit beside the pinned apps; the glyph shows only on the lit chip
+        var glyph = new TextBlock { Text = c.Glyph ?? "", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 6, 0), Visibility = Visibility.Collapsed };
+        var label = new TextBlock { Text = Loc.T(c.LabelKey), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+        var b = new Border
+        {
+            Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 6, 0),
+            Cursor = Cursors.Hand, Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { glyph, label } },
+            ToolTip = Loc.F("qs.type.tip", (Loc.IsTr ? "tür:" : "type:") + (Loc.IsTr ? c.Tr : c.En)),
+        };
+        ToolTipService.SetInitialShowDelay(b, 500);
+        b.MouseEnter += (s, e) => PaintTypeChips();
+        b.MouseLeave += (s, e) => PaintTypeChips();
+        b.MouseLeftButtonDown += (s, e) => e.Handled = true;   // keep the focus (and the caret) in the box
+        b.MouseLeftButtonUp += (s, e) => { ToggleType(c); e.Handled = true; };
+        _chipViews.Add((b, glyph, label, c));
+        return b;
+    }
+
+    /// <summary>The chip whose filter is in the text (exactly one kind filter, and it is this chip's), or null.</summary>
+    static TypeChip ActiveTypeChip(string text)
+    {
+        var vals = SearchQuery.KindFilters(text);
+        if (vals.Count != 1) return null;
+        var v = vals[0].Trim().TrimStart('*', '.');
+        foreach (var c in TypeChips)
+        {
+            if (c.Ext != null ? !Kinds.Names.ContainsKey(v) && string.Equals(v, c.Ext, StringComparison.OrdinalIgnoreCase)
+                              : Kinds.Names.TryGetValue(v, out var k) && k == c.Kind) return c;
+        }
+        return null;
+    }
+
+    void PaintTypeChips()
+    {
+        var on = ActiveTypeChip(_box.Text);
+        foreach (var (b, glyph, label, c) in _chipViews)
+        {
+            bool sel = c == on, hover = b.IsMouseOver;
+            b.Background = sel ? B("AccentSoft") : hover ? B("Bg4") : B("Bg3");
+            b.BorderBrush = sel ? B("Accent") : hover ? B("Bg4") : B("Bg3");
+            label.Foreground = sel || hover ? B("Text") : B("TextDim");
+            glyph.Foreground = B("AccentHover");
+            glyph.Visibility = sel && c.Glyph != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>Click: puts this chip's "type:…" into the search (replacing another one); clicking the lit chip removes it.</summary>
+    void ToggleType(TypeChip c)
+    {
+        bool wasOn = ActiveTypeChip(_box.Text) == c;
+        var rest = SearchQuery.WithoutKindFilters(_box.Text);
+        if (wasOn)
+        {
+            _box.Text = rest;
+            _box.CaretIndex = rest.Length;
+        }
+        else
+        {
+            var filter = (Loc.IsTr ? "tür:" : "type:") + (Loc.IsTr ? c.Tr : c.En);
+            // "onur" → "onur type:png" with the caret after "onur" (typing goes on naming the file); empty → "type:png " ready to type
+            _box.Text = rest.Length == 0 ? filter + " " : rest + " " + filter;
+            _box.CaretIndex = rest.Length == 0 ? _box.Text.Length : rest.Length;
+        }
+        _box.Focus();
     }
 
     TextBlock Caption(string t) => new() { Text = t, Foreground = B("TextFaint"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(16, 8, 16, 6) };
@@ -520,7 +611,7 @@ public sealed class QuickSearchWindow : Window
             return;
         }
         var q = SearchQuery.Parse(text);
-        if (q.IsEmpty)
+        if (q.IsEmpty && !q.HasFilter)
         {
             // empty box: recently opened
             var idx0 = Index();
@@ -553,13 +644,14 @@ public sealed class QuickSearchWindow : Window
         if (seq != _seq) return;
         // apps and settings in a separate row (chips with small icons); files in the cards and the list
         var fav = Recent?.Invoke()?.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var apps = AppIndex.Search(text, AppMax, fav);
+        // a filtered search ("type:png") is about files: no apps (like the main window)
+        var apps = q.HasFilter ? new List<(AppEntry app, int pos, int len, bool strong)>() : AppIndex.Search(text, AppMax, fav);
         var appRows = apps.Select(a => HitRow.FromApp(a.app, a.pos, a.len)).ToList();
         // Enter: a strongly matching app if there is one ("paint", "task manager"), otherwise the best file; weak hints
         // like "log" don't steal the Enter of someone searching for a file
         bool appFirst = apps.Count > 0 && apps[0].strong;
         // a path (%temp%, C:\…, shell:startup) or a command (shutdown -s -t 60, >ipconfig): first, and Enter runs it
-        if (RunRow(text) is HitRow run) { appRows.Insert(0, run); appFirst = true; }
+        if (!q.HasFilter && RunRow(text) is HitRow run) { appRows.Insert(0, run); appFirst = true; }
         var fileRows = hits.Select(h => HitRow.From(h.Node, h.Score, h.MatchPos, h.MatchLen)).ToList();
         int files = fileRows.Count;
         string info = files + appRows.Count == 0 ? Loc.T("qs.info.none")

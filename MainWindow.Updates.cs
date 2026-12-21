@@ -93,7 +93,7 @@ public partial class MainWindow
         var row = new Grid { Margin = new Thickness(0, 10, 0, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var version = _installed?.Version ?? (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "");
+        var version = AppVersion;
         var note = new TextBlock { Text = Loc.F("settings.updates.version", AppPaths.Name, version) + (_installed == null ? "  ·  " + Loc.T("settings.updates.devbuild") : ""), Foreground = Res("TextDim"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         row.Children.Add(note);
         if (_installed != null)

@@ -72,6 +72,7 @@ public partial class MainWindow
             _settings.Notifications, on => { _settings.Notifications = on; if (!TestRun) _settings.Save(); if (!on) Notice.CloseAll(); return true; }));
 
         AddUpdateSettings(body);
+        AddCreapsSettings(body);
 
         // --- quick-search hotkey ---
         body.Children.Add(Section(Loc.T("settings.hotkey.section")));

@@ -185,6 +185,8 @@ public sealed class Settings
     public DateTime LastUpdateCheckUtc { get; set; }
     /// <summary>"Skip this version": no automatic notification for this version.</summary>
     public string SkippedVersion { get; set; } = "";
+    /// <summary>True when no settings file existed yet (the very first run); not saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsNew { get; private set; }
 
     public static string Dir => AppPaths.Data;
     static string FilePath => Path.Combine(Dir, "settings.json");
@@ -203,6 +205,8 @@ public sealed class Settings
                 if (s.Version < 2) { if (s.SmallFileKB == 10) s.SmallFileKB = 25; s.Version = 2; }
                 return s;
             }
+            // no settings file yet: the very first run (a file that couldn't be read is not a first run)
+            return new() { IsNew = true };
         }
         catch { }
         return new();

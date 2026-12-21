@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
+using Creaps.Updates;
 
 namespace Tidy;
 
@@ -38,6 +39,19 @@ public partial class MainWindow
         catch { _tray = null; }
         Closed += (s, e) => { _tray?.Dispose(); _tray = null; };
         Closed += (s, e) => Notice.CloseAll();   // an open card must not keep the app alive
+    }
+
+    /// <summary>
+    /// The very first run (no settings file yet): "Start with Windows" is turned on (the Run value starts Tidy hidden in
+    /// the tray with --tray) and closing the window keeps Tidy in the tray. A saved choice of an existing user is never
+    /// changed: once the settings file is written this does nothing.
+    /// </summary>
+    void ApplyFirstRunDefaults()
+    {
+        if (!_settings.IsNew || TestRun || AppPaths.IsOverride) return;
+        _settings.Tray = true;
+        if (!TrayIcon.StartsWithWindows) TrayIcon.SetStartWithWindows(true);
+        _settings.Save();   // the file exists from now on, so this runs only once
     }
 
     /// <summary>Start without showing the window (--tray, at Windows startup).</summary>
@@ -107,6 +121,8 @@ public partial class MainWindow
         m.Items.Add(MI(Loc.T("tray.menu.open"), "\uEDA2", () => { _openedByHotkey = false; BringToFront(false); }));
         m.Items.Add(MI(Loc.T("tray.menu.care"), "\uE90F", () => { _openedByHotkey = false; BringToFront(false); ShowCareMode(null); }));
         m.Items.Add(MI(Loc.T("tray.menu.settings"), "\uE713", () => { _openedByHotkey = false; BringToFront(false); ShowSettings(); }));
+        m.Items.Add(new Separator());
+        m.Items.Add(MI(CreapsLinks.HubInstalled ? Loc.T("tray.menu.hub") : Loc.T("tray.menu.hub.install"), "\uECA5", HubClicked));
         m.Items.Add(new Separator());
         m.Items.Add(MI(Loc.T("tray.menu.exit"), "\uE7E8", ExitApp));
         return m;

@@ -110,6 +110,7 @@ public partial class MainWindow : Window
         SetupLaunch();
         SetupMemory();
         SetupUpdates();
+        ApplyFirstRunDefaults();
 
         _progressTimer.Tick += (s, e) => UpdateProgress();
         _indexTimer.Tick += (s, e) => { _indexTimer.Stop(); RebuildIndex(); };

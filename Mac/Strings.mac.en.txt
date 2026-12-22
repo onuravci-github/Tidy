@@ -138,6 +138,7 @@ mac.clean.trash.failed=Finder didn't empty the Trash. macOS may have asked for p
 mac.clean.trash.disks=The Trash on these is emptied too: {0}
 mac.clean.trash.unread=The Trash on these couldn't be measured, but it is emptied too: {0}
 mac.start.intro=Background items that start by themselves. Yours can be switched off and on here; nothing is deleted.
+mac.start.reading=Reading background items…
 mac.start.open=Login items in System Settings
 mac.start.none=No background items
 mac.start.none.text=Apps that open at login are in System Settings.

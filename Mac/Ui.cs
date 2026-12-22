@@ -16,6 +16,8 @@ public static class Ui
     {
         Text = text, FontSize = size, Foreground = Res(color), FontWeight = weight == default ? FontWeight.Normal : weight, Margin = margin,
         TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+        // the Mac font's own line is so tight that the dots of Ö, Ü and İ are cut off
+        LineHeight = Math.Round(size * 1.38),
     };
 
     public static GlyphIcon Icon(string glyph, double size = 15, string color = null) => new()
@@ -34,7 +36,7 @@ public static class Ui
     }
 
     /// <summary>A label that takes its colour from the button around it.</summary>
-    static TextBlock Plain(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center };
+    static TextBlock Plain(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center, LineHeight = 18 };
 
     /// <summary>kind: "", "accent", "danger", "ghost", "icon".</summary>
     public static Button Button(string glyph, string text, Action click, string kind = "", string tip = null, string glyphColor = null)

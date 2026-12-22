@@ -133,6 +133,7 @@ mac.clean.trash.failed=Finder Çöp Sepeti'ni boşaltmadı. macOS, Finder'ı den
 mac.clean.trash.disks=Bunların çöpü de boşaltılır: {0}
 mac.clean.trash.unread=Bunların çöpü ölçülemedi, ama o da boşaltılır: {0}
 mac.start.intro=Kendiliğinden başlayan arka plan öğeleri. Sana ait olanları buradan kapatıp açabilirsin; hiçbir şey silinmez.
+mac.start.reading=Arka plan öğeleri okunuyor…
 mac.start.open=Sistem Ayarları'nda giriş öğeleri
 mac.start.none=Arka plan öğesi yok
 mac.start.none.text=Oturum açınca başlayan uygulamalar Sistem Ayarları'nda.

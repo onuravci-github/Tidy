@@ -48,7 +48,7 @@ public partial class MainWindow
         var sizes = new[] { Ui.Chip(null, Loc.T("ui.filter.all"), 0), Ui.Chip(null, "> 10 MB", 10), Ui.Chip(null, "> 100 MB", 100), Ui.Chip(null, "> 1 GB", 1024) }; _size = Ui.OneOf(sizes, 0, RunSearch);
         var dates = new[] { Ui.Chip(null, Loc.T("ui.filter.all"), 0), Ui.Chip(null, Loc.T("ui.date.today"), 1), Ui.Chip(null, Loc.T("ui.date.week"), 7), Ui.Chip(null, Loc.T("ui.date.month"), 31), Ui.Chip(null, Loc.T("ui.date.year"), 365) }; _date = Ui.OneOf(dates, 0, RunSearch);
         var sorts = new[] { Ui.Chip(null, Loc.T("ui.sort.best"), "score"), Ui.Chip(null, Loc.T("ui.sort.size"), "size"), Ui.Chip(null, Loc.T("ui.sort.date"), "date"), Ui.Chip(null, Loc.T("ui.sort.name"), "name") }; _sortBy = Ui.OneOf(sorts, "score", RunSearch);
-        _scopeText = new TextBlock { Text = Loc.T("ui.scope.all"), MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        _scopeText = new TextBlock { LineHeight = 18, Text = Loc.T("ui.scope.all"), MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var scope = new Button { Height = 30, Content = Ui.Row(8, Ui.Icon("\uE8B7", 13, "TextDim"), _scopeText, Ui.Icon("\uE70D", 9)) }; Ui.Tip(scope, Loc.T("ui.scope.tip"));
         scope.Click += (_, _) => ScopeMenu(scope);
 
@@ -91,7 +91,7 @@ public partial class MainWindow
         var thumb = Bind(new Image { Stretch = Stretch.UniformToFill }, Image.SourceProperty, "Thumb");
         var box = Bind(new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Child = new Panel { Children = { glyph, thumb } } }, Border.BackgroundProperty, "IconBg");
         box.DataContextChanged += (_, _) => { if (box.DataContext is HitRow r) Thumbs.Ask(r); };
-        var name = new TextBlock { FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis };
+        var name = new TextBlock { FontSize = 13.5, LineHeight = 19, TextTrimming = TextTrimming.CharacterEllipsis };
         name.Inlines = new InlineCollection { Bind(new Run(), Run.TextProperty, "Pre"), Bind(new Run { Foreground = new SolidColorBrush(Color.Parse("#B8AEFF")), FontWeight = FontWeight.SemiBold, Background = Ui.Res("AccentSoft") }, Run.TextProperty, "Mid"), Bind(new Run(), Run.TextProperty, "Post") };
         var mid = Ui.Col(2, name, BoundText("Folder", 12, "TextFaint")); mid.VerticalAlignment = VerticalAlignment.Center; mid.Margin = new Thickness(4, 0, 16, 0);
         var date = BoundText("DateText", 12, "TextDim"); date.Margin = new Thickness(16, 0, 0, 0);

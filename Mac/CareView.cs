@@ -142,6 +142,7 @@ sealed class StartupPage : UserControl
     }
     async void Fill()
     {
+        if (_list.Children.Count == 0) { var wait = Ui.Empty("\uE7E8", Loc.T("mac.start.reading"), ""); wait.Margin = new Thickness(0, 80); _list.Children.Add(wait); }
         var items = await MacStartupEngine.List(); _list.Children.Clear();
         if (items.Count == 0) { var e = Ui.Empty("\uE7E8", Loc.T("mac.start.none"), Loc.T("mac.start.none.text")); e.Margin = new Thickness(0, 80); _list.Children.Add(e); return; }
         foreach (var i in items)

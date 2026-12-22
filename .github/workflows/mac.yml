@@ -20,20 +20,24 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - run: dotnet build Mac/Tidy.Mac.csproj -c Release -p:SelfTest=true -o test-app -nologo
-      # the whole disk (about 3.5 minutes, 7 at most), the real Xcode and Dock of this machine; every part has its own limit
-      - name: Engine tests
-        timeout-minutes: 14
-        run: TIDY_SCAN_SECONDS=420 CREAPS_LANG=en CREAPS_DATA_DIR=$RUNNER_TEMP/d1 ./test-app/Tidy --enginetest=$RUNNER_TEMP/engine
-      - name: What the engine tests logged
-        if: always()
-        run: cat "$RUNNER_TEMP/d1/error.log" 2>/dev/null || echo "nothing"
       # a real window on the desktop: the system's window buttons, clicks and dragging in the bar, menus and their keys (writes the clipboard of this machine)
       - name: Window test
         if: always()
         timeout-minutes: 4
         run: |
           export TIDY_DEMO=$RUNNER_TEMP/demo-w TIDY_HOME=$RUNNER_TEMP/demo-w/Users/deniz CREAPS_LANG=tr CREAPS_DATA_DIR=$RUNNER_TEMP/d3
-          ./test-app/Tidy --makedemo=$TIDY_DEMO && ./test-app/Tidy --windowtest=$RUNNER_TEMP/shots/window
+          mkdir -p $RUNNER_TEMP/shots/window; ./test-app/Tidy --makedemo=$TIDY_DEMO && ./test-app/Tidy --windowtest=$RUNNER_TEMP/shots/window 2>&1 | tee $RUNNER_TEMP/shots/window/window.txt; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: window, path: "${{ runner.temp }}/shots/window" }
+      # the whole disk (about 3.5 minutes, 7 at most), the real Xcode and Dock of this machine; every part has its own limit
+      - name: Engine tests
+        if: always()
+        timeout-minutes: 14
+        run: TIDY_SCAN_SECONDS=420 CREAPS_LANG=en CREAPS_DATA_DIR=$RUNNER_TEMP/d1 ./test-app/Tidy --enginetest=$RUNNER_TEMP/engine
+      - name: What the engine tests logged
+        if: always()
+        run: cat "$RUNNER_TEMP/d1/error.log" 2>/dev/null || echo "nothing"
       # previews and icons in the real app; every group is a program of its own with a limit, and "all ways" shows what macOS answered
       - name: Picture test
         if: always()

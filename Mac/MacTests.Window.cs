@@ -243,7 +243,19 @@ static partial class MacTests
         if (MacNative.MayUseMouse)
         {
             Console.WriteLine("real mouse"); async Task Mouse(PixelPoint at, uint type) { MacNative.PostMouse(at, type); await Wait(0.06); }
-            await Clicks("real mouse", async p => { var at = w.PointToScreen(p); await Mouse(at, 5); await Mouse(at, 1); await Mouse(at, 2); });
+            async Task Press(Point p) { var at = w.PointToScreen(p); await Mouse(at, 5); await Wait(0.2); await Mouse(at, 1); await Wait(0.05); await Mouse(at, 2); }
+            // everything the window hears, to tell a deaf place in the bar from a machine that loses events
+            var heard = new List<string>(); void Hear(string what, PointerEventArgs e) => heard.Add($"{what} {e.GetPosition(w).X:0},{e.GetPosition(w).Y:0} {(e.Source as Control)?.GetType().Name}");
+            w.AddHandler(InputElement.PointerPressedEvent, (_, e) => Hear("down", e), Avalonia.Interactivity.RoutingStrategies.Tunnel, true); w.AddHandler(InputElement.PointerReleasedEvent, (_, e) => Hear("up", e), Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
+            w.AddHandler(InputElement.PointerCaptureLostEvent, (_, e) => heard.Add("capture lost " + (e.Source as Control)?.GetType().Name), Avalonia.Interactivity.RoutingStrategies.Bubble, true);
+            async Task Try(string name, Func<Control> c, Func<bool> done)
+            {
+                w.ShowCare("Security"); await Wait(0.6); int right = 0; for (int i = 0; i < 3; i++) { heard.Clear(); await Press(Mid(c())); await Wait(0.8); bool ok = done(); if (ok) right++; Console.WriteLine($"      {name}, try {i + 1}: {(ok ? "works" : "NOTHING")}  [{string.Join(" | ", heard)}] active {w.IsActive}"); w.CloseCardForTest(); w.ShowCare("Security"); await Wait(0.6); }
+                Check("real mouse, three times: " + name, right == 3, right);
+            }
+            await Try("a button below the bar (care menu)", () => All<ToggleButton>(w).Where(b => b.Classes.Contains("side")).ElementAt(5), () => !All<SecurityPage>(w).Any());
+            await Try("Home", () => home, () => !home.IsEffectivelyVisible); await Try("settings", () => set, () => w.OverlayOpen);
+            await Clicks("real mouse", Press);
             async Task<PixelVector> Drag(Point from)
             {
                 var start = w.PointToScreen(from); var before = w.Position; await Mouse(start, 5); await Mouse(start, 1); for (int i = 1; i <= 10; i++) await Mouse(start + new PixelVector(6 * i, 4 * i), 6); await Mouse(start + new PixelVector(60, 40), 2); await Wait(0.8);

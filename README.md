@@ -67,6 +67,19 @@ maintenance tools that always ask first and can undo what they change.
 Tidy runs normally without administrator rights. The **Admin** button restarts it elevated when you want protected
 system folders scanned or system-wide startup items changed.
 
+## Tidy on a Mac
+
+- Download `Tidy-<version>-Mac-arm64.dmg` (Apple Silicon: M1 and later) or `Tidy-<version>-Mac-x64.dmg` (Intel) from the release page,
+  open it and drag Tidy to Applications. Needs macOS 14 or later.
+- Tidy has no paid Apple certificate yet, so macOS stops it the first time: choose **Done**, then
+  **System Settings → Privacy & Security → Open Anyway**. macOS may ask again after an update.
+- To see every folder, allow Tidy under **Privacy & Security → Full Disk Access**. Without it, protected folders are left out.
+- Quick search opens with ⌃⌥S from anywhere; set your own shortcut in Settings. Deleted files go to the Trash unless you choose otherwise;
+  cleanup tools say so when something is removed for good.
+- Care on a Mac: caches and logs, old Xcode device files and simulators, startup items, apps with their leftovers and Dock icon,
+  duplicate files, security status, history.
+- Settings: `~/Library/Application Support/Creaps/Tidy`. The Mac version is in `Mac/` (Avalonia, .NET 10); `Mac/package.sh` builds it on a Mac.
+
 ## Where settings are stored
 
 - Settings and change history: `%APPDATA%\Creaps\Tidy` (`settings.json`, `changes.json`, cleanup reports)
@@ -89,6 +102,8 @@ Or by hand: `dotnet build Tidy.csproj -c Release`.
 
 Tidy uses only .NET and Windows components (WPF, Windows Defender's `MpCmdRun.exe`, Windows Task Scheduler and
 the shell). The installer is the Creaps Installer.
+
+The Mac version also contains the .NET runtime, Avalonia, SkiaSharp and HarfBuzzSharp (MIT licence) and the font Inter (SIL Open Font License 1.1).
 
 ## License
 

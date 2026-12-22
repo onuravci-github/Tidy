@@ -52,6 +52,7 @@ public static unsafe partial class MacNative
     [DllImport(Graphics)] static extern byte CGPreflightPostEventAccess();
     [DllImport(Graphics)] static extern IntPtr CGEventCreateMouseEvent(IntPtr source, uint type, double x, double y, uint button);
     [DllImport(Graphics)] static extern void CGEventPost(uint tap, IntPtr ev);
+    [DllImport(Graphics)] static extern void CGEventSetIntegerValueField(IntPtr ev, uint field, long value);
 
     /// <summary>The middle of the close button from the window's upper left corner, and what a click at a point of the title bar would reach.</summary>
     internal static (double x, double y, string hit) WindowButtonPlace(Window window, Point at)
@@ -80,6 +81,6 @@ public static unsafe partial class MacNative
     /// <summary>May this process move the real mouse (Accessibility)? Asking shows no question.</summary>
     internal static bool MayUseMouse => Mac && CGPreflightPostEventAccess() != 0;
     /// <summary>The real mouse, in points of the screen. 5 move, 1 press, 6 drag, 2 release.</summary>
-    internal static void PostMouse(PixelPoint at, uint type) { var e = CGEventCreateMouseEvent(IntPtr.Zero, type, at.X, at.Y, 0); if (e == IntPtr.Zero) return; CGEventPost(0, e); Sys.CFRelease(e); }
+    internal static void PostMouse(PixelPoint at, uint type) { var e = CGEventCreateMouseEvent(IntPtr.Zero, type, at.X, at.Y, 0); if (e == IntPtr.Zero) return; if (type is 1 or 2) CGEventSetIntegerValueField(e, 1 /* click state */, 1); CGEventPost(0, e); Sys.CFRelease(e); }
 #endif
 }

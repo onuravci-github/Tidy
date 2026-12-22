@@ -65,6 +65,19 @@ her zaman önce soran, yaptığını geri alabilen bakım araçları.
 Tidy normalde yönetici izni olmadan çalışır. **Yönetici** düğmesi, korumalı sistem klasörlerini taramak ya da bütün
 kullanıcılar için olan başlangıç öğelerini değiştirmek istediğinde onu yönetici olarak yeniden açar.
 
+## Mac'te Tidy
+
+- Sürüm sayfasından `Tidy-<sürüm>-Mac-arm64.dmg` (Apple Silicon: M1 ve sonrası) ya da `Tidy-<sürüm>-Mac-x64.dmg` (Intel) dosyasını indir,
+  aç ve Tidy'yi Uygulamalar'a sürükle. macOS 14 veya sonrası gerekir.
+- Tidy'nin henüz ücretli Apple sertifikası yok, bu yüzden macOS ilk açılışta durdurur: **Bitti**'yi seç, sonra
+  **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç**. macOS güncellemeden sonra yeniden sorabilir.
+- Bütün klasörleri görmesi için **Gizlilik ve Güvenlik → Tam Disk Erişimi** bölümünde Tidy'ye izin ver. İzin yoksa korunan klasörler listede olmaz.
+- Hızlı arama her yerden ⌃⌥S ile açılır; Ayarlar'dan kendi kısayolunu verebilirsin. Sildiğin dosyalar, başka türlü seçmezsen Çöp Sepeti'ne gider;
+  temizlik araçları kalıcı silinen bir şey olduğunda bunu yazar.
+- Mac'te bakım: önbellekler ve kayıtlar, eski Xcode cihaz dosyaları ve simülatörler, açılışta çalışanlar, uygulamalar (kalıntıları ve Dock simgesiyle),
+  kopya dosyalar, güvenlik durumu, geçmiş.
+- Ayarlar: `~/Library/Application Support/Creaps/Tidy`. Mac sürümü `Mac/` klasöründe (Avalonia, .NET 10); `Mac/package.sh` onu Mac'te paketler.
+
 ## Ayarlar nerede?
 
 - Ayarlar ve değişiklik geçmişi: `%APPDATA%\Creaps\Tidy` (`settings.json`, `changes.json`, temizlik raporları)
@@ -85,6 +98,8 @@ CreapsInstaller deposu bu deponun yanında dururken).
 
 Tidy yalnız .NET ve Windows bileşenlerini kullanır (WPF, Windows Defender'ın `MpCmdRun.exe` aracı, Görev Zamanlayıcı
 ve Windows kabuğu). Kurulum programı Creaps Installer'dır.
+
+Mac sürümünde ayrıca .NET çalışma ortamı, Avalonia, SkiaSharp ve HarfBuzzSharp (MIT lisansı) ile Inter yazı tipi (SIL Open Font License 1.1) bulunur.
 
 ## Lisans
 

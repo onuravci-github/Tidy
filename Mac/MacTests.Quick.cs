@@ -44,7 +44,8 @@ static partial class MacTests
     {
         var s = b.PixelSize; var px = new byte[s.Width * s.Height * 4];
         fixed (byte* p = px) b.CopyPixels(new PixelRect(s), (IntPtr)p, px.Length, s.Width * 4);
-        int i = ((int)(y * (s.Height - 1)) * s.Width + (int)(x * (s.Width - 1))) * 4; return (px[i + 2], px[i + 1], px[i], px[i + 3]);
+        int i = ((int)(y * (s.Height - 1)) * s.Width + (int)(x * (s.Width - 1))) * 4; bool rgb = b.Format == PixelFormat.Rgba8888;   // what a PNG becomes on a Mac; Windows has BGRA
+        return (px[i + (rgb ? 0 : 2)], px[i + 1], px[i + (rgb ? 2 : 0)], px[i + 3]);
     }
 
     /// <summary>
@@ -59,25 +60,14 @@ static partial class MacTests
     static async Task PictureCalls(string box)
     {
         const string Calc = "/System/Applications/Calculator.app"; box = Path.Combine(Path.GetFullPath(box), "resimler ğü"); Directory.CreateDirectory(box);
-        int main = Environment.CurrentManagedThreadId; await Task.Delay(20); using (var own = new Bitmap(new MemoryStream(Photo(90, 60, 0, plain: true)))) Check("pictures: drawn and read on the main thread", main == Environment.CurrentManagedThreadId && Pixel(own, 0.1, 0.6) is { r: > 200, b: < 80 } && Pixel(own, 0.9, 0.6) is { b: > 200, r: < 80 });
-        await PictureOrder();
+        int main = Environment.CurrentManagedThreadId; await Task.Delay(20); Check("pictures: the answer comes back on the main thread", main == Environment.CurrentManagedThreadId, main + " " + Environment.CurrentManagedThreadId);
+        using (var own = new Bitmap(new MemoryStream(Photo(90, 60, 0, plain: true)))) Check("pictures: colours are read right", RedAndBlue(own), $"{own.Format} {Pixel(own, 0.1, 0.6)} {Pixel(own, 0.9, 0.6)}");
+        Part("order of the pictures", 60); await PictureOrder();
+        Part("a thread that hangs", 30); await WorkerTests();
+        Part("icon files", 60); IconFiles(box);
         if (!OperatingSystem.IsMacOS()) return;
-        static bool Seen(Bitmap b) => b != null && Pixel(b, 0.5, 0.5).a > 200;
-        Console.WriteLine("Quick Look"); var png = Path.Combine(box, "Kırmızı mavi.png"); File.WriteAllBytes(png, Photo(900, 600, 0, plain: true));
-        var pic = await MacNative.QuickLookPicture(png, 128); Check("Quick Look: size", pic is { PixelSize: { Width: > 60 and <= 128, Height: > 40 and <= 128 } } && pic.PixelSize.Width > pic.PixelSize.Height, pic?.PixelSize);
-        if (pic != null)
-        {
-            var (l, r, t) = (Pixel(pic, 0.1, 0.6), Pixel(pic, 0.9, 0.6), Pixel(pic, 0.5, 0.03)); Check("Quick Look: colours and direction", l is { r: > 200, b: < 80 } && r is { b: > 200, r: < 80 } && t is { r: < 80, g: < 80, b: < 80 }, $"{l} {r} {t}");
-        }
-        var big = await MacNative.QuickLookPicture(png, 640); Check("Quick Look: large", big?.PixelSize.Width is > 400 and <= 640, big?.PixelSize);
-        var pdf = Path.Combine(box, "Sayfa.pdf"); const string Fill = "1 0 0 rg 0 0 300 400 re f"; var text = "%PDF-1.4\n"; var starts = new List<int>();
-        foreach (var o in new[] { "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Contents 4 0 R>>", $"<</Length {Fill.Length}>>\nstream\n{Fill}\nendstream" }) { starts.Add(text.Length); text += $"{starts.Count} 0 obj\n{o}\nendobj\n"; }
-        File.WriteAllText(pdf, text + "xref\n0 5\n0000000000 65535 f \n" + string.Concat(starts.Select(x => $"{x:D10} 00000 n \n")) + $"trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n{text.Length}\n%%EOF\n");
-        var page = await MacNative.QuickLookPicture(pdf, 128); Check("Quick Look: a PDF page", page != null && Pixel(page, 0.5, 0.5) is { r: > 200, g: < 90 }, page?.PixelSize);
-        var bin = Path.Combine(box, "yok.bin"); File.WriteAllBytes(bin, new byte[100]); Check("Quick Look: nothing to draw is no problem", await MacNative.QuickLookPicture(bin, 128) == null && await MacNative.QuickLookPicture(Path.Combine(box, "gone.png"), 128) == null);
-        var many = await Task.WhenAll(Enumerable.Range(0, 24).Select(i => MacNative.QuickLookPicture(png, 64 + i))); Check("Quick Look: many at once", many.All(m => m != null), many.Count(m => m != null));
-        Console.WriteLine("Finder icons"); var app = MacNative.FinderIcon(Calc, null, 128); Check("icon of an app", Seen(app) && app.PixelSize.Width is >= 64 and <= 128, app?.PixelSize); if (app == null) Check("icon of an app through Quick Look", Seen(await MacNative.QuickLookPicture(Calc, 128, icon: true)));
-        Check("icon of a file type", Seen(MacNative.FinderIcon(null, "pdf", 128)) && Seen(MacNative.FinderIcon(null, "nonsense", 128))); MacNative.FinderIcon(Path.Combine(box, "gone.app"), null, 64); Check("icon of a missing file is no error", true);
+        Part("picture files", 60); PictureFiles(box);
+        Part("names and running apps", 60);
         Console.WriteLine("apps and pointer"); Check("shown name of an app", MacNative.ShownName(Calc) is { Length: > 0 } n && !n.EndsWith(".app"), MacNative.ShownName(Calc));
         var open = MacNative.RunningApps(); Check("open apps", open.Any(o => o.EndsWith("/Finder.app")), string.Join(", ", open.Take(8).Select(Path.GetFileName)));
         Check("pointer", MacNative.Pointer() is { X: > -10000 and < 20000, Y: > -10000 and < 20000 } && !MacNative.LeftDown, MacNative.Pointer());

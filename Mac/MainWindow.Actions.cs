@@ -107,7 +107,7 @@ public partial class MainWindow
     {
         if (!_viewDirty || _viewRoot == null || !MapView.IsVisible) return;
         _viewDirty = false;
-        RebuildRows(); Map.Rerender(); UpdateSummary(); UpdateSideLists();
+        RebuildRows(); Map.Rerender(); MapInfo.Text = MapCaption(Map.Root); UpdateSummary(); UpdateSideLists();
     }
 
     /// <summary>The disk was changed by one of the care tools.</summary>
@@ -145,7 +145,7 @@ public partial class MainWindow
         m.Items.Add(new Separator());
         if (one && source != "tree") Add(Loc.T("main.menu.showmap"), "\uE9F9", () => ShowInMap(first));
         if (one && source == "map" && (first.IsDir ? first : first.Parent) is Node dir) Add(Loc.T("main.menu.focusmap"), "\uE71E", () => FocusMap(dir));
-        if (one && first.IsDir) Add(Loc.T("main.menu.searchhere"), "\uE721", () => { SetScope(first, first.Name); ShowSearch(true); });
+        if (one && first.IsDir) Add(Loc.T("main.menu.searchhere"), "\uE721", () => { SetScope(first, DiskName(first) ?? first.Name); ShowSearch(true); });
         if (one) Add(Loc.T("main.menu.rescan"), "\uE72C", () => RefreshNode(first), G(Key.R, cmd));
         m.Items.Add(new Separator());
         Add(Loc.T("main.menu.move"), "\uE8DE", () => MoveNodes(nodes), G(Key.M, cmd | KeyModifiers.Shift));
@@ -180,19 +180,32 @@ public partial class MainWindow
     void Window_KeyDown(object s, KeyEventArgs e)
     {
         _lastInput = Environment.TickCount64;
-        if (OverlayOpen) return;
+        if (RecordingKey) return;   // every key belongs to the new shortcut
+        // on a Mac the menus at the top of the screen have these keys: not twice
+        if (e.KeyModifiers == Ui.CmdKey && _menuKeys.Contains(e.Key) && MenusShown) return;
         bool cmd = Ui.Cmd(e.KeyModifiers);
+        if (e.KeyModifiers == Ui.CmdKey && e.Key is Key.W or Key.M) { if (e.Key == Key.W) Close(); else WindowState = WindowState.Minimized; e.Handled = true; return; }
+        if (OverlayOpen) return;
         if (cmd && e.Key == Key.F) ShowSearch(true);
         else if (cmd && e.Key == Key.D1) ShowHome();
         else if (cmd && e.Key == Key.D2) ShowSearch(true);
         else if (cmd && e.Key == Key.D3) ShowCare(null);
         else if (cmd && e.Key == Key.OemComma) ShowSettings();
-        else if (cmd && e.Key == Key.W) Close();
-        else if (cmd && e.Key is Key.OemOpenBrackets or Key.Left && !SearchBox.IsFocused) { if (MapView.IsVisible) ShowHome(); else ShowLaunch(); }
+        else if (cmd && e.Key == Key.O) PickFolder();
+        // in a text ⌘← goes to the start of the line
+        else if (cmd && (e.Key == Key.OemOpenBrackets || e.Key == Key.Left && FocusManager.GetFocusedElement() is not TextBox)) StepBack();
         else if (cmd && e.Key == Key.Up && MapView.IsVisible && !SearchBox.IsFocused) MapUp();
         else if (e.Key == Key.F1) ShowHelp();
         else return;
         e.Handled = true;
+    }
+
+    /// <summary>One step back: from the map to the disks, from the Xcode list to the cleanup, otherwise to the start page.</summary>
+    void StepBack()
+    {
+        if (MapView.IsVisible) ShowHome();
+        else if (CareHost.IsVisible && _care?.Current == "Xcode") ShowCare("Cleaner");
+        else ShowLaunch();
     }
 
     // ---------- delete ----------
@@ -215,7 +228,7 @@ public partial class MainWindow
         string what = nodes.Count == 1 ? $"\"{nodes[0].Name}\"" : Loc.P("main.n.items", nodes.Count, nodes.Count);
         string detail = string.Join("\n", nodes.Take(14).Select(n => n.FullPath)) + (nodes.Count > 14 ? "\n" + Loc.F("main.delete.more", nodes.Count - 14) : "");
         if (!await Ask(Loc.T(permanent ? "main.menu.deleteperm" : "main.delete.recycle.title"), Loc.P(permanent ? "main.delete.perm.text" : "main.delete.recycle.text", files, what, Fmt.Size(total), Fmt.Count(files)) + (cloud ? "\n\n" + Loc.T("mac.delete.cloud") : ""),
-            Loc.T(permanent ? "main.delete.perm.ok" : "main.delete.ok"), true, detail)) return;
+            Loc.T(permanent ? "main.delete.perm.ok" : "main.delete.ok"), true, detail, noReturn: permanent)) return;
         int at = TreeList.SelectedIndex;
         foreach (var n in nodes.Where(n => n.Parent != null))
         {

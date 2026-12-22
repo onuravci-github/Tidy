@@ -68,6 +68,12 @@ public static class Palette
     public static uint Of(Node n) => n.IsDir ? Folder : (ExtColors[n.Ext] is uint c && c != 0 ? c : Other);
 }
 
+public static class Places
+{
+    /// <summary>The name to show for the top folder of a disk instead of its path ("Macintosh HD" rather than "/" on a Mac); null: the path is fine.</summary>
+    public static Func<Node, string> DiskName = _ => null;
+}
+
 public sealed class TreeRow : Bindable
 {
     public Node Node;
@@ -80,8 +86,13 @@ public sealed class TreeRow : Bindable
     public string Chevron => CanExpand ? (Expanded ? "\uE70D" : "\uE76C") : "";
     public string Icon => Node.IsRoot ? "\uEDA2" : Node.IsDir ? (Expanded ? "\uE838" : "\uE8B7") : Node.IsSmall ? "\uE8FD" : Kinds.Glyph(Kinds.Of(Node));
     public Brush IconBrush => Palette.Brush(Node.IsDir ? Palette.Folder : Node.IsSmall ? Palette.Other : Palette.Of(Node));
-    public Brush NameBrush => (Node.Flags & NodeFlags.Reparse) != 0 || Node.IsSmall ? Palette.Theme("TextFaint") : Palette.Theme("Text");
-    public string Name => (Node.Flags & NodeFlags.Reparse) != 0 ? Loc.F("rows.link", Node.Name) : Node.DisplayName;
+#if MAC
+    const string Quiet = "TextDim";   // can also be read on the selected row
+#else
+    const string Quiet = "TextFaint";
+#endif
+    public Brush NameBrush => Palette.Theme((Node.Flags & NodeFlags.Reparse) != 0 || Node.IsSmall ? Quiet : "Text");
+    public string Name => (Node.Flags & NodeFlags.Reparse) != 0 ? Loc.F("rows.link", Node.Name) : Places.DiskName(Node) ?? Node.DisplayName;
     double Frac => Depth == 0 || Node.Parent == null || Node.Parent.Size <= 0 ? 1 : (double)Node.Size / Node.Parent.Size;
     public double BarWidth => Math.Max(Node.Size > 0 ? 2 : 0, Frac * 114);
     public Brush BarBrush => Palette.Brush(Depth switch { 0 => 0xFF7B6CFF, 1 => 0xFF7B6CFF, 2 => 0xFF5B8DEF, 3 => 0xFF2EC4B6, _ => 0xFF8BD17C });
@@ -134,7 +145,7 @@ public sealed class HitRow : Bindable
         var r = new HitRow { Node = n, Score = score, Name = name };
         if (mpos >= 0 && mlen > 0 && mpos + mlen <= name.Length) { r.Pre = name[..mpos]; r.Mid = name.Substring(mpos, mlen); r.Post = name[(mpos + mlen)..]; }
         else r.Pre = name;
-        r.Folder = n.Parent?.FullPath ?? "";
+        r.Folder = n.Parent == null ? "" : Places.DiskName(n.Parent) ?? n.Parent.FullPath;
         r.SizeText = n.IsDir ? Fmt.Size(n.Size) : Fmt.Size(n.Size);
         r.DateText = Fmt.Ago(n.LastWrite);
         var kind = Kinds.Of(n);

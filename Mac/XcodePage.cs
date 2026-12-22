@@ -22,7 +22,7 @@ sealed class XcodeLine : ContentControl
         if (run != _run) return;
         Last = (l, Environment.TickCount64); IsVisible = l.Items.Count > 0; if (!IsVisible) return;
         var mid = Ui.Col(3, Ui.Text(Loc.T("mac.xcode.title"), 14, weight: FontWeight.SemiBold), Ui.Text(Loc.T("mac.xcode.text"), 12, "TextDim", wrap: true)); mid.Margin = new Thickness(12, 0);
-        bool pick = l.Removable > 0; var size = Ui.Col(2, Ui.Text(Fmt.Size(pick ? l.Removable : l.All), 14, weight: FontWeight.SemiBold), Ui.Text(Loc.T(pick ? "mac.xcode.pick" : "mac.xcode.only"), 11.5, "TextFaint")); size.VerticalAlignment = VerticalAlignment.Center; size.Margin = new Thickness(14, 0, 0, 0); foreach (var t in size.Children) t.HorizontalAlignment = HorizontalAlignment.Right;
+        bool pick = l.Removable > 0; var size = Ui.Col(2, Ui.Text(Fmt.Size(pick ? l.Removable : l.All), 14, weight: FontWeight.SemiBold), Ui.Text(Loc.T(pick ? "mac.xcode.pick" : "mac.xcode.only"), 12, "TextFaint")); size.VerticalAlignment = VerticalAlignment.Center; size.Margin = new Thickness(14, 0, 0, 0); foreach (var t in size.Children) t.HorizontalAlignment = HorizontalAlignment.Right;
         var row = Ui.Grid("28,Auto,*,Auto,Auto", "Auto", (Ui.Icon("\uE90F", 20, "AccentHover"), 1, 0), (mid, 2, 0), (Ui.Button("\uE8FD", Loc.T("mac.xcode.look"), () => _w.ShowCare("Xcode")), 3, 0), (size, 4, 0)); row.Margin = new Thickness(12, 12); Content = row;
     }
 }
@@ -37,8 +37,8 @@ sealed class XcodePage : UserControl
     {
         _w = w; _again = Ui.Button("\uE72C", Loc.T("mac.clean.again"), Load); _delete = Ui.Button("\uE74D", Loc.T("mac.xcode.delete"), Delete, "danger");
         var foot = Ui.Grid("*,Auto", "Auto", (_sum, 0, 0), (_delete, 1, 0)); foot.Margin = new Thickness(2, 12, 0, 0);
-        var right = Ui.Row(8, Ui.Button("\uE72B", Loc.T("mac.xcode.back"), () => w.ShowCare("Cleaner")), _again);
-        Content = Ui.Grid("*", "Auto,*,Auto", (CareView.Head(Loc.T("mac.xcode.title"), Loc.T("mac.xcode.intro"), right), 0, 0), (Ui.Card(new ScrollViewer { Content = _list }, new Thickness(6)), 0, 1), (foot, 0, 2));
+        var back = Ui.Button("\uE76B", Loc.T("care.view.cleaner.title"), () => w.ShowCare("Cleaner"), "nav", Loc.T("mac.xcode.back.tip")); back.HorizontalAlignment = HorizontalAlignment.Left; back.Margin = new Thickness(2, 4, 0, 6);
+        Content = Ui.Grid("*", "Auto,Auto,*,Auto", (back, 0, 0), (CareView.Head(Loc.T("mac.xcode.title"), Loc.T("mac.xcode.intro"), _again), 0, 1), (Ui.Card(new ScrollViewer { Content = _list }, new Thickness(6)), 0, 2), (foot, 0, 3));
         AttachedToVisualTree += (_, _) =>
         {
             _w.SetStatus("");   // the usual line promises an undo, and there is none here
@@ -67,7 +67,7 @@ sealed class XcodePage : UserControl
     void Fill()
     {
         _list.Children.Clear(); foreach (var i in _data.Items) if (i.Dead) _picked.Add(i.Key);
-        void Warn(string text) { var g = Ui.Grid("30,*", "Auto", (Ui.Icon("\uE7BA", 18, "Io"), 0, 0), (Ui.Text(text, 12.5, "Io", wrap: true), 1, 0)); g.Margin = new Thickness(12, 10); _list.Children.Add(g); }
+        void Warn(string text) { var g = Ui.Grid("30,*", "Auto", (Ui.Icon("\uE7BA", 18, "Io"), 0, 0), (Ui.Text(text, color: "Io", wrap: true), 1, 0)); g.Margin = new Thickness(12, 10); _list.Children.Add(g); }
         if (_data.Open.Count > 0) Warn(Loc.P("mac.xcode.open", _data.Open.Count, string.Join(", ", _data.Open)));
         if (_data.Problem != null) Warn(_data.Problem);
         if (_data.Items.Count == 0) { var e = Ui.Empty("\uE73E", Loc.T("mac.xcode.none"), ""); e.Margin = new Thickness(0, 80); _list.Children.Add(e); }
@@ -94,7 +94,7 @@ sealed class XcodePage : UserControl
         if (i.Kind == XcodeKind.Support && i.Used is DateTime copied) known.Add(Loc.F("mac.xcode.copied", Fmt.Day(copied.ToLocalTime())));
         if (i.Kind is XcodeKind.Device or XcodeKind.Runtime && i.Ids.Count > 0) known.Add(i.Used is DateTime used ? Loc.F("mac.xcode.used", Fmt.Day(used.ToLocalTime())) : Loc.T("mac.xcode.unused"));
         var text = Ui.Col(1, name); text.Margin = new Thickness(6, 0, 12, 0); if (known.Count > 0) text.Children.Add(Ui.Text(string.Join("  ·  ", known), 12, "TextDim", wrap: true));
-        if (i.Kind is XcodeKind.Archives or XcodeKind.Android) text.Children.Add(Ui.Text(i.Paths[0], 11.5, "TextFaint"));
+        if (i.Kind is XcodeKind.Archives or XcodeKind.Android) text.Children.Add(Ui.Text(i.Paths[0], 12, "TextFaint"));
         if (i.Note != null) text.Children.Add(Ui.Text(i.Note, 12, "Io", wrap: true));
         var row = Ui.Grid("32,*,Auto,40", "Auto", (pick, 0, 0), (text, 1, 0), (Ui.Text(i.Bytes > 0 ? Fmt.Size(i.Bytes) : "—", 13.5, weight: FontWeight.SemiBold), 2, 0)); row.Margin = new Thickness(12, 7);
         if (i.Paths.Count > 0) { var show = Ui.Button("\uEC50", null, () => Files.Reveal(i.Paths[0]), "icon", Loc.T("dup.file.show.tip")); show.Height = show.Width = 28; show.HorizontalAlignment = HorizontalAlignment.Right; Grid.SetColumn(show, 3); row.Children.Add(show); }
@@ -108,7 +108,7 @@ sealed class XcodePage : UserControl
         if (Any(XcodeKind.Device)) text += "\n\n" + Loc.T("mac.xcode.confirm.device");
         if (Any(XcodeKind.Runtime)) text += "\n\n" + Loc.T("mac.xcode.confirm.runtime");
         if (Any(XcodeKind.Support)) text += "\n\n" + Loc.T("mac.xcode.confirm.support");
-        if (!await _w.Ask(Loc.P("mac.xcode.confirm.title", pick.Count, Fmt.Count(pick.Count)), text, Loc.T("mac.xcode.delete"), true, string.Join("\n", pick.Select(MacXcodeEngine.Line)))) return;
+        if (!await _w.Ask(Loc.P("mac.xcode.confirm.title", pick.Count, Fmt.Count(pick.Count)), text, Loc.T("mac.xcode.delete"), true, string.Join("\n", pick.Select(MacXcodeEngine.Line)), noReturn: true)) return;
         if (_busy) return; _busy = true; Buttons();
         var (bytes, gone, stayed) = await MacXcodeEngine.Remove(pick, CareView.Home, MacPrograms.IsRunning, i => _sum.Text = Loc.F("mac.xcode.busy", i.Name));
         MacXcodeEngine.Record(bytes, gone); foreach (var i in gone) _picked.Remove(i.Key);

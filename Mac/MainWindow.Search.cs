@@ -48,12 +48,12 @@ public partial class MainWindow
         var sizes = new[] { Ui.Chip(null, Loc.T("ui.filter.all"), 0), Ui.Chip(null, "> 10 MB", 10), Ui.Chip(null, "> 100 MB", 100), Ui.Chip(null, "> 1 GB", 1024) }; _size = Ui.OneOf(sizes, 0, RunSearch);
         var dates = new[] { Ui.Chip(null, Loc.T("ui.filter.all"), 0), Ui.Chip(null, Loc.T("ui.date.today"), 1), Ui.Chip(null, Loc.T("ui.date.week"), 7), Ui.Chip(null, Loc.T("ui.date.month"), 31), Ui.Chip(null, Loc.T("ui.date.year"), 365) }; _date = Ui.OneOf(dates, 0, RunSearch);
         var sorts = new[] { Ui.Chip(null, Loc.T("ui.sort.best"), "score"), Ui.Chip(null, Loc.T("ui.sort.size"), "size"), Ui.Chip(null, Loc.T("ui.sort.date"), "date"), Ui.Chip(null, Loc.T("ui.sort.name"), "name") }; _sortBy = Ui.OneOf(sorts, "score", RunSearch);
-        _scopeText = new TextBlock { LineHeight = 18, Text = Loc.T("ui.scope.all"), MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var scope = new Button { Height = 30, Content = Ui.Row(8, Ui.Icon("\uE8B7", 13, "TextDim"), _scopeText, Ui.Icon("\uE70D", 9)) }; Ui.Tip(scope, Loc.T("ui.scope.tip"));
+        _scopeText = new TextBlock { Text = Loc.T("ui.scope.all"), MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var scope = new Button { Height = 30, Content = Ui.Row(8, Ui.Icon("\uE8B7", 13, "TextDim"), _scopeText, Ui.Icon("\uE70D", 11)) }; Ui.Tip(scope, Loc.T("ui.scope.tip"));
         scope.Click += (_, _) => ScopeMenu(scope);
 
-        static WrapPanel Wrap(params IEnumerable<Control>[] groups) { var w = new WrapPanel(); foreach (var g in groups) foreach (var c in g) w.Children.Add(c); return w; }
-        var filters = Ui.Col(8, Wrap(new[] { Label("ui.filter.kind") }, kinds), Wrap(new[] { Label("ui.filter.size") }, sizes, new Control[] { Ui.Divider(), Label("ui.filter.date") }, dates, new Control[] { Ui.Divider(), Label("ui.filter.where"), scope }));
+        static StackPanel Group(string label, IEnumerable<Control> what) => Ui.Row(0, what.Prepend(Label(label)).ToArray());
+        var filters = Ui.Col(8, Group("ui.filter.kind", kinds), Ui.Groups(Group("ui.filter.size", sizes), Group("ui.filter.date", dates), Group("ui.filter.where", new[] { scope })));
 
         _resultTitle = Ui.Text("", 15, weight: FontWeight.SemiBold); _resultInfo = Ui.Text("", 13, "TextDim");
         var head = Ui.Grid("*,Auto", "Auto", (Ui.Row(14, _resultTitle, _resultInfo, _recent, _apps), 0, 0), (Ui.Row(0, new[] { Label("ui.sort.label") }.Concat(sorts).ToArray()), 1, 0)); head.Margin = new Thickness(0, 14, 0, 8);
@@ -88,8 +88,11 @@ public partial class MainWindow
     /// <summary>The usual width is larger than the screen of a small MacBook; the preview on the right would be outside.</summary>
     void FitScreen()
     {
-        if (Screens.Primary?.WorkingArea is not { Width: > 0, Height: > 0 } r) return;
-        Width = Math.Max(MinWidth, Math.Min(Width, r.Width / DesktopScaling)); Height = Math.Max(MinHeight, Math.Min(Height, r.Height / DesktopScaling));
+        if ((Screens.ScreenFromWindow(this) ?? Screens.Primary)?.WorkingArea is not { Width: > 0, Height: > 0 } r) return;
+        double k = DesktopScaling, w = r.Width / k, h = r.Height / k;
+        if (IsVisible && WindowState != WindowState.Normal || Width <= w && Height <= h) return;
+        Width = Math.Max(MinWidth, Math.Min(Width, w)); Height = Math.Max(MinHeight, Math.Min(Height, h));
+        if (IsVisible) Position = new PixelPoint(r.X + (int)((r.Width - Width * k) / 2), r.Y + (int)Math.Max(0, (r.Height - Height * k) / 2));
     }
 
     static Control HitRowView()
@@ -101,7 +104,7 @@ public partial class MainWindow
         var back = Bind(new Border(), Border.BackgroundProperty, "IconBg"); app.PropertyChanged += (_, e) => { if (e.Property == Image.SourceProperty) back.IsVisible = app.Source == null; };
         var box = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Child = new Panel { Children = { back, glyph, thumb, app } } };
         box.DataContextChanged += (_, _) => { if (box.DataContext is HitRow r) Thumbs.Ask(r); };
-        var name = new TextBlock { FontSize = 13.5, LineHeight = 19, TextTrimming = TextTrimming.CharacterEllipsis };
+        var name = new TextBlock { FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis };
         name.Inlines = new InlineCollection { Bind(new Run(), Run.TextProperty, "Pre"), Bind(new Run { Foreground = new SolidColorBrush(Color.Parse("#B8AEFF")), FontWeight = FontWeight.SemiBold, Background = Ui.Res("AccentSoft") }, Run.TextProperty, "Mid"), Bind(new Run(), Run.TextProperty, "Post") };
         var mid = Ui.Col(2, name, BoundText("Folder", 12, "TextFaint")); mid.VerticalAlignment = VerticalAlignment.Center; mid.Margin = new Thickness(4, 0, 16, 0);
         var date = BoundText("DateText", 12, "TextDim"); date.Margin = new Thickness(16, 0, 0, 0);
@@ -145,12 +148,12 @@ public partial class MainWindow
         var m = new ContextMenu();
         m.Items.Add(Ui.Menu(Loc.T("main.scope.all"), "\uE8CC", () => SetScope(null, Loc.T("main.scope.all"))));
         foreach (var d in _drives.Where(d => d.Node != null)) m.Items.Add(Ui.Menu(d.Title, "\uEDA2", () => SetScope(d.Node, d.Title)));
-        if (SelectedTreeNode() is Node sel && (sel.IsDir ? sel : sel.Parent) is Node dir) m.Items.Add(Ui.Menu(Loc.F("main.scope.mapfolder", dir.Name), "\uE8B7", () => SetScope(dir, dir.Name)));
+        if (SelectedTreeNode() is Node sel && (sel.IsDir ? sel : sel.Parent) is Node dir) m.Items.Add(Ui.Menu(Loc.F("main.scope.mapfolder", DiskName(dir) ?? dir.Name), "\uE8B7", () => SetScope(dir, DiskName(dir) ?? dir.Name)));
         m.Items.Add(new Separator());
         m.Items.Add(Ui.Menu(Loc.T("main.scope.pick"), "\uE838", async () =>
         {
             var p = await ChooseFolder(Loc.T("main.scope.pick.title")); if (p == null) return;
-            if (FindAnywhere(Scanner.NormalizeRoot(p)) is Node n) SetScope(n, n.Name); else await Tell(Loc.T("main.scope.notfound.title"), Loc.T("main.scope.notfound.text"));
+            if (FindAnywhere(Scanner.NormalizeRoot(p)) is Node n) SetScope(n, DiskName(n) ?? n.Name); else await Tell(Loc.T("main.scope.notfound.title"), Loc.T("main.scope.notfound.text"));
         }));
         m.Open(at);
     }
@@ -177,7 +180,7 @@ public partial class MainWindow
         if (text.Trim().Length == 0 && _settings.Recent.Count > 0)
         {
             _recent.Children.Add(Ui.Text(Loc.T("main.search.recent"), 12, "TextFaint"));
-            foreach (var r in _settings.Recent.Take(5)) { var b = Ui.Button(null, r, () => { SearchBox.Text = r; SearchBox.Focus(); }); b.Height = 26; b.FontSize = 12; _recent.Children.Add(b); }
+            foreach (var r in _settings.Recent.Take(5)) { var b = Ui.Button(null, r, () => { SearchBox.Text = r; SearchBox.Focus(); }); b.Height = 28; _recent.Children.Add(b); }
         }
         if (!blank && !q.HasFilter)
             foreach (var (a, _, _, _) in FindApps(text, 4)) _apps.Children.Add(AppButton(a, text));
@@ -215,8 +218,8 @@ public partial class MainWindow
     Button AppButton(AppEntry a, string text)
     {
         var icon = new Image { Width = 18, Height = 18, IsVisible = false }; var glyph = Ui.Icon("\uE71D", 14);
-        var words = new TextBlock { Text = a.Name + (a.Running ? " · " + Loc.T("quick.app.running") : ""), VerticalAlignment = VerticalAlignment.Center, LineHeight = 18 };
-        var b = new Button { Height = 26, FontSize = 12, Padding = new Thickness(8, 0), Content = Ui.Row(7, new Panel { Children = { glyph, icon } }, words) }; Ui.Tip(b, a.Path);
+        var words = new TextBlock { Text = a.Name + (a.Running ? " · " + Loc.T("quick.app.running") : ""), VerticalAlignment = VerticalAlignment.Center };
+        var b = new Button { Height = 28, Padding = new Thickness(8, 0), Content = Ui.Row(7, new Panel { Children = { glyph, icon } }, words) }; Ui.Tip(b, a.Path);
         Thumbs.Icon(a.Path, p => { if (p == null) return; icon.Source = p.Image; icon.IsVisible = true; glyph.IsVisible = false; });
         b.Click += (_, _) => { Files.Open(a.Path); RememberOpened(a.Path, text); };
         return b;
@@ -234,11 +237,11 @@ public partial class MainWindow
         // it also fits beside the list in the smallest window (1000 wide); there it is a little narrower
         double room = SearchView.Bounds.Width;
         _preview.IsVisible = h != null && room >= 940;
-        _preview.Width = Math.Clamp(Math.Round(room * 0.28 / 8) * 8, 280, 420);
+        _preview.Width = Math.Clamp(Math.Round(room * 0.28 / 8) * 8, 300, 420);
         if (h == null || !_preview.IsVisible) { _prevRow = null; return; }
         if (h == _prevRow) return;
         _prevRow = h; var n = h.Node;
-        _prevName.Text = n.Name; _prevFolder.Text = n.Parent?.FullPath ?? "";
+        _prevName.Text = n.Name; _prevFolder.Text = h.Folder;
         string kind = n.IsDir ? Loc.T("preview.folder") : ExtTable.Name(n.Ext) is { Length: > 0 } ext ? Loc.F("preview.extfile", ext.ToUpperInvariant()) : Loc.T("preview.file");
         _prevMeta.Text = n.IsDir ? Loc.P("preview.meta.dir", n.Files, kind, Fmt.Size(n.Size), Fmt.Count(n.Files), Fmt.Date(n.LastWrite)) : Loc.F("preview.meta.file", kind, Fmt.Size(n.Size), Fmt.Date(n.LastWrite));
         _prevIcon.Glyph = h.Icon; _prevIcon.Brush = h.IconBrush;

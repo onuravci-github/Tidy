@@ -23,8 +23,8 @@ public sealed partial class QuickWindow : Window
 
     readonly MainWindow _main;
     readonly TextBox _box = new() { PlaceholderText = Loc.T("mac.quick.hint"), FontSize = 16, Classes = { "plain" }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-    readonly TextBlock _keys = Ui.Text(Loc.T("qs.keys"), 11.5, "TextFaint", margin: new Thickness(0, 0, 16, 0));
-    readonly TextBlock _info = Ui.Text("", 11.5, "TextFaint", margin: new Thickness(16, 4, 16, 10));
+    readonly TextBlock _keys = Ui.Text(Loc.T("qs.keys"), 12, "TextFaint", margin: new Thickness(0, 0, 16, 0));
+    readonly TextBlock _info = Ui.Text("", 12, "TextFaint", margin: new Thickness(16, 4, 16, 10));
     readonly TextBlock _rowsTitle = Caption(Loc.T("qs.other")), _tilesTitle = Caption(Loc.T("qs.best")), _appsTitle = Caption(Loc.T("qs.apps"));
     readonly UniformGrid _tiles = new() { Rows = 1, Columns = TileCount, Margin = new Thickness(10, 0, 4, 4) };
     readonly StackPanel _rows = new();
@@ -55,10 +55,8 @@ public sealed partial class QuickWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
 
         // ---- results: the list on top, the best matches and the apps below it, right above the box
-        var clear = Ui.Text(Loc.T("qs.clear"), 11.5, "TextDim", margin: new Thickness(16, 8, 16, 6)); clear.HorizontalAlignment = HorizontalAlignment.Right; clear.Cursor = Hand; Ui.Tip(clear, Loc.T("qs.clear.tip"));
-        clear.PointerEntered += (_, _) => { clear.Foreground = Ui.Res("Danger"); clear.TextDecorations = TextDecorations.Underline; };
-        clear.PointerExited += (_, _) => { clear.Foreground = Ui.Res("TextDim"); clear.TextDecorations = null; };
-        clear.Tapped += (_, _) => { _draft = ""; _main.ClearHistory(); Run(); _box.Focus(); };
+        var clear = Ui.Button(null, Loc.T("qs.clear"), null, "ghost", Loc.T("qs.clear.tip")); clear.Height = 28; clear.FontSize = 12; clear.HorizontalAlignment = HorizontalAlignment.Right; clear.Margin = new Thickness(0, 2, 8, 0);
+        clear.Click += (_, _) => { _draft = ""; _main.ClearHistory(); Run(); _box.Focus(); };
         _recentHead = new Panel { Children = { Caption(Loc.T("qs.recent.searches")), clear } };
         _scroll = new ScrollViewer { Content = _rows, MaxHeight = RowHeight * RowCount, Focusable = false, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         // on a low screen the list gets what the other parts leave
@@ -304,7 +302,7 @@ public sealed partial class QuickWindow : Window
         if (blank)
             foreach (var q in _main.RecentQueries.Take(8))
             {
-                var b = Ui.Button(null, q, () => { _box.Text = q; _box.CaretIndex = q.Length; _box.Focus(); }); b.Height = 28; b.FontSize = 12.5; b.Margin = new Thickness(4, 0, 4, 6); _recent.Children.Add(b);
+                var b = Ui.Button(null, q, () => { _box.Text = q; _box.CaretIndex = q.Length; _box.Focus(); }); b.Height = 28; b.Margin = new Thickness(4, 0, 4, 6); _recent.Children.Add(b);
             }
         void Add(Panel to, Border el, HitRow r, int kind) { Hook(el, r); to.Children.Add(el); _items.Add((el, r, kind)); }
         int tiles = Math.Min(TileCount, files.Count), rest = files.Count - tiles;
@@ -346,6 +344,7 @@ public sealed partial class QuickWindow : Window
             if (i < 0 || i >= _items.Count) return;
             var (el, _, kind) = _items[i];
             el.Background = on ? Ui.Res("AccentSoft") : kind == 0 ? Brushes.Transparent : Ui.Res("Bg2");
+            el.Classes.Set("picked", on);   // its faint text gets lighter
             if (kind != 0) el.BorderBrush = on ? Ui.Res("Accent") : Brushes.Transparent;
         }
         One(_sel, false); _sel = sel; One(sel, true);

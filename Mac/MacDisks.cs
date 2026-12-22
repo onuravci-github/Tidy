@@ -100,7 +100,7 @@ public static class MacDisks
             Format = format + (kind.Length > 0 ? " · " + kind : ""),
         };
         c.RefreshSpace();
-        c.SetState(Loc.T(c.Indexed ? "main.drive.queued" : "main.drive.clicktoscan"), 0xFF5D6470);
+        c.SetState(Loc.T(c.Indexed ? "main.drive.queued" : "main.drive.clicktoscan"), 0xFF7F8794);
         return c;
     }
 

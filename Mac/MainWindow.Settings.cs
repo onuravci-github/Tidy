@@ -12,11 +12,11 @@ public partial class MainWindow
     public void ReallyClose() { _reallyExit = true; Close(); }
 
     Control _settingsLayer;
-    static Control Section(string t) => Ui.Text(Loc.Upper(t), 11.5, "TextFaint", FontWeight.SemiBold, new Thickness(0, 18, 0, 10));
+    static Control Section(string t) => Ui.Text(Loc.Upper(t), 12, "TextFaint", FontWeight.SemiBold, new Thickness(0, 18, 0, 10));
 
     static Control Toggle(string title, string desc, bool value, Func<bool, bool> set)
     {
-        var sw = new ToggleSwitch { IsChecked = value, OnContent = Loc.T("settings.toggle.on"), OffContent = Loc.T("settings.toggle.off"), VerticalAlignment = VerticalAlignment.Center };
+        var sw = new ToggleSwitch { IsChecked = value, OnContent = "", OffContent = "", MinWidth = 0, Margin = new Thickness(0, 0, -12, 0), VerticalAlignment = VerticalAlignment.Center };   // the theme keeps 12 free for the words
         bool busy = false;
         sw.IsCheckedChanged += (_, _) => { if (busy) return; busy = true; bool on = sw.IsChecked == true; if (!set(on)) sw.IsChecked = !on; busy = false; };
         var g = Ui.Grid("*,Auto", "Auto", (Ui.Col(3, Ui.Text(title, 13.5), Ui.Text(desc, 12, "TextDim", wrap: true)), 0, 0), (sw, 1, 0)); g.ColumnSpacing = 16; g.Margin = new Thickness(0, 0, 0, 12); return g;
@@ -79,9 +79,7 @@ public partial class MainWindow
         b.Children.Add(Ui.Text(Loc.T("settings.creaps.desc"), 12, "TextDim", margin: new Thickness(0, 0, 0, 10), wrap: true));
         b.Children.Add(Ui.Row(8, Ui.Button("\uE715", Loc.T("creaps.feedback"), SendFeedback, tip: Loc.F("creaps.feedback.tip", FeedbackAddress))));
 
-        var quit = Ui.Button("\uE7E8", Loc.T("settings.quit"), App.Quit, "ghost", glyphColor: "Danger"); quit.HorizontalAlignment = HorizontalAlignment.Left;
-        var ok = Ui.Button(null, Loc.T("settings.ok"), Close_, "accent"); ok.MinWidth = 110; ok.HorizontalAlignment = HorizontalAlignment.Right;
-        var foot = new Panel { Children = { quit, ok }, Margin = new Thickness(0, 18, 0, 0) };
+        var foot = Ui.Button(null, Loc.T("settings.ok"), Close_, "accent"); foot.MinWidth = 110; foot.HorizontalAlignment = HorizontalAlignment.Right; foot.Margin = new Thickness(0, 18, 0, 0);
         b.Margin = new Thickness(0, 0, 16, 0);
         _settingsLayer = Overlay(Ui.Grid("*", "Auto,*,Auto", (Ui.Text(Loc.T("settings.title"), 19, weight: FontWeight.SemiBold), 0, 0), (new ScrollViewer { Content = b, Margin = new Thickness(0, 8, 0, 0) }, 0, 1), (foot, 0, 2)), 660, Close_);
         if (atShortcut) ToShortcut();
@@ -106,7 +104,7 @@ public partial class MainWindow
             foreach (var (a, t) in rows)
             {
                 int r = g.RowDefinitions.Count; g.RowDefinitions.Add(new RowDefinition(26, GridUnitType.Pixel));
-                var x = Ui.Text(a, 12.5, weight: FontWeight.SemiBold); var y = Ui.Text(t, 12.5, "TextDim"); Grid.SetRow(x, r); Grid.SetRow(y, r); Grid.SetColumn(y, 1); g.Children.Add(x); g.Children.Add(y);
+                var x = Ui.Text(a, weight: FontWeight.SemiBold); var y = Ui.Text(t, color: "TextDim"); Grid.SetRow(x, r); Grid.SetRow(y, r); Grid.SetColumn(y, 1); g.Children.Add(x); g.Children.Add(y);
             }
             b.Children.Add(g);
         }
@@ -116,7 +114,7 @@ public partial class MainWindow
         Table(new[]
         {
             ("⌘F", Loc.T("main.help.key.find")), ("Return", Loc.T("main.help.key.open")), ("⌘Return / ⌘E", Loc.T("main.help.key.explorer")), ("Space", Loc.T("mac.menu.quicklook")), ("⌘C", Loc.T("main.help.key.copy")),
-            ("⌘⌫", Loc.T("main.help.key.recycle")), ("⌥⌘⌫", Loc.T("main.help.key.deleteperm")), ("⇧⌘M", Loc.T("main.help.key.move")), ("⌘R", Loc.T("main.help.key.refresh")), ("⌘↑", Loc.T("main.help.key.up")),
+            ("⌘⌫", Loc.T("main.help.key.recycle")), ("⌥⌘⌫", Loc.T("main.help.key.deleteperm")), ("⇧⌘M", Loc.T("main.help.key.move")), ("⌘R", Loc.T("main.help.key.refresh")), ("⌘↑", Loc.T("main.help.key.up")), ("⌘←", Loc.T("mac.help.key.back")),
             ("⌘1 / 2 / 3", Loc.T("main.help.key.tabs")), (App.QuickLabel ?? Loc.T("quick.key.off"), Loc.T("main.help.key.quick")), ("⌘,", Loc.T("settings.title")),
         }, 160);
         var ok = Ui.Button(null, Loc.T("ui.help.ok"), Close_, "accent"); ok.MinWidth = 120; ok.HorizontalAlignment = HorizontalAlignment.Right; ok.Margin = new Thickness(0, 18, 0, 0);

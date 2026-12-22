@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -20,11 +21,14 @@ public partial class MainWindow
     ListBox TreeList, ExtList, BigList;
     bool _sideBusy;
     readonly TreemapView Map = new();
+    ToggleButton _mapChip; StackPanel _reading; readonly ProgressBar _readingBar = new() { Width = 160, IsIndeterminate = true, Maximum = 1, Margin = new Thickness(0, 8, 0, 0) };
     Grid _mapGrid; Control _mapPanel; GridSplitter _mapSplitter;
     string _sort = "size";
     readonly List<(TextBlock t, string key)> _headers = new();
 
-    const string TreeCols = "*,130,92,62,92,140";
+    const string TreeCols = "*,130,92,62,Auto,Auto";
+    /// <summary>A cell of the last two columns, files and date; a narrow list leaves them out (App.axaml).</summary>
+    static Border Extra(Control c, double width) => new() { Width = width, Child = c, Classes = { "extra" } };
 
     static T Bind<T>(T c, AvaloniaProperty p, string path) where T : AvaloniaObject { c.Bind(p, new ReflectionBinding(path)); return c; }
     static TextBlock BoundText(string path, double size = 13, string color = "Text", bool right = false, FontWeight weight = default)
@@ -37,17 +41,24 @@ public partial class MainWindow
     Control BuildMap()
     {
         // toolbar
-        var show = Ui.Chip("\uE80A", Loc.T("ui.map.showmap")); show.IsChecked = _settings.ShowMap; Ui.Tip(show, Loc.T("ui.map.showmap.tip"));
-        show.Click += (_, _) => { _settings.ShowMap = show.IsChecked == true; _settings.Save(); ApplyMapVisible(); };
+        var show = _mapChip = Ui.Chip("\uE80A", Loc.T("ui.map.showmap")); show.IsChecked = _settings.ShowMap; Ui.Tip(show, Loc.T("ui.map.showmap.tip"));
+        show.Click += (_, _) => ShowMap(show.IsChecked == true);
         Button B(string glyph, string key, Action act, string color = null) => Ui.Button(glyph, Loc.T(key), act, "ghost", Loc.T(key + ".tip"), color);
-        ScanTitle.MaxWidth = 420; ScanSummary.Margin = new Thickness(12, 1, 0, 0);
-        var bar = Ui.Grid("Auto,Auto,Auto,*,Auto", "48", (B("\uE72B", "ui.map.drives", ShowHome), 0, 0), (Ui.Divider(), 1, 0), (ScanTitle, 2, 0), (ScanSummary, 3, 0),
-            (Ui.Row(0, show,
-                B("\uE8E5", "ui.map.open", () => { if (Selected(TreeList).FirstOrDefault() is Node n) Files.Open(n.FullPath); }),
-                B("\uEC50", "ui.map.explorer", () => { if (Selected(TreeList).FirstOrDefault() is Node n) Files.Reveal(n.FullPath); }),
-                B("\uE8DE", "ui.map.move", () => MoveNodes(Selected(TreeList))), Ui.Divider(4),
+        ScanTitle.MaxWidth = 280; ScanSummary.Margin = new Thickness(12, 0, 16, 0);
+        var back = Ui.Button("\uE76B", Loc.T("ui.map.drives"), ShowHome, "nav", Loc.T("ui.map.drives.tip")); back.Margin = new Thickness(0, 0, 14, 0);
+        var shorter = new[]
+        {
+            B("\uE8E5", "ui.map.open", () => { if (Selected(TreeList).FirstOrDefault() is Node n) Files.Open(n.FullPath); }),
+            B("\uEC50", "ui.map.explorer", () => { if (Selected(TreeList).FirstOrDefault() is Node n) Files.Reveal(n.FullPath); }),
+            B("\uE8DE", "ui.map.move", () => MoveNodes(Selected(TreeList))),
+        };
+        var bar = Ui.Grid("Auto,Auto,*,Auto", "50", (back, 0, 0), (ScanTitle, 1, 0), (ScanSummary, 2, 0),
+            (Ui.Row(0, show, shorter[0], shorter[1], shorter[2], Ui.Divider(4),
                 B("\uE74D", "ui.map.delete", () => DeleteNodes(Selected(TreeList), false), "Danger"), Ui.Divider(4),
-                B("\uE72C", "ui.map.refresh", () => RefreshNode(SelectedTreeNode() ?? _viewRoot))), 4, 0));
+                B("\uE72C", "ui.map.refresh", () => RefreshNode(SelectedTreeNode() ?? _viewRoot))), 3, 0));
+        // in a small window these three are icons only, so the size of the disk stays readable
+        bar.SizeChanged += (_, e) => { foreach (var b in shorter) ((StackPanel)b.Content).Children[1].IsVisible = e.NewSize.Width >= 1118; };
+
 
         // tree
         Button H(string key, string sort, bool right)
@@ -59,7 +70,7 @@ public partial class MainWindow
         }
         var share = Ui.Text(Loc.T("ui.tree.col.share"), 12, "TextDim", margin: new Thickness(14, 0, 0, 0));
         var pc = Ui.Text("%", 12, "TextDim", margin: new Thickness(0, 0, 10, 0)); pc.HorizontalAlignment = HorizontalAlignment.Right;
-        var header = Ui.Grid(TreeCols, "36", (H("name", "name", false), 0, 0), (share, 1, 0), (H("size", "size", true), 2, 0), (pc, 3, 0), (H("files", "files", true), 4, 0), (H("date", "date", false), 5, 0));
+        var header = Ui.Grid(TreeCols, "36", (H("name", "name", false), 0, 0), (share, 1, 0), (H("size", "size", true), 2, 0), (pc, 3, 0), (Extra(H("files", "files", true), 92), 4, 0), (Extra(H("date", "date", false), 140), 5, 0));
         header.Margin = new Thickness(6, 0, 12, 0);
         UpdateHeaders();
         TreeList = new ListBox { Focusable = true, ItemsSource = _rows, SelectionMode = SelectionMode.Multiple, ItemTemplate = new FuncDataTemplate<TreeRow>((_, _) => TreeRowView(), true) };
@@ -95,7 +106,10 @@ public partial class MainWindow
         var side = Ui.Card(Ui.Grid("*", "Auto,*", (tabBar, 0, 0), (ExtList, 0, 1), (BigList, 0, 1)));
 
         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,12,340") };
-        var treeCard = Ui.Card(Ui.Grid("*", "Auto,*", (header, 0, 0), (TreeList, 0, 1)));
+        // while a disk is read for the first time the list is empty: say so in the middle of it
+        _reading = Ui.Empty("\uEDA2", "", ""); _reading.Children.Add(_readingBar); _reading.IsVisible = false;
+        var treeCard = Ui.Card(Ui.Grid("*", "Auto,*", (header, 0, 0), (TreeList, 0, 1), (_reading, 0, 1)));
+        treeCard.SizeChanged += (_, e) => treeCard.Classes.Set("narrow", e.NewSize.Width < 740);
         var split = new GridSplitter { Background = Brushes.Transparent, ResizeDirection = GridResizeDirection.Columns };
         Grid.SetColumn(split, 1); Grid.SetColumn(side, 2);
         top.Children.Add(treeCard); top.Children.Add(split); top.Children.Add(side);
@@ -116,7 +130,7 @@ public partial class MainWindow
             else if (n.IsSmall) Files.Open(n.Parent.FullPath); else if (!n.IsDir) Files.Open(n.FullPath);
         };
         Map.NodeRightClicked += n => { if (n.IsSmall) n = n.Parent; if (n != null) BuildMenu(new List<Node> { n }, "map").Open(Map); };
-        Map.HoverChanged += n => MapInfo.Text = n == null ? MapCaption(Map.Root) : $"{n.PathText}  ·  {Fmt.Size(n.Size)}";
+        Map.HoverChanged += n => MapInfo.Text = n == null ? MapCaption(Map.Root) : $"{Shown(n)}  ·  {Fmt.Size(n.Size)}";
 
         _mapSplitter = new GridSplitter { Background = Brushes.Transparent, ResizeDirection = GridResizeDirection.Rows };
         _mapGrid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,8,0.75*"), Margin = new Thickness(16, 0, 16, 12), IsVisible = false };
@@ -127,7 +141,8 @@ public partial class MainWindow
     }
 
 #if LOCAL_TESTS
-    public void ShowMapForTest() { _settings.ShowMap = true; ApplyMapVisible(); }
+    public void ShowMapForTest() => ShowMap(true);
+    internal void ReadingForTest() => ShowMapPlaceholder(_drives[0].Root);
 #endif
 
     void ApplyMapVisible()
@@ -141,8 +156,8 @@ public partial class MainWindow
 
     static Control TreeRowView()
     {
-        var chevron = new Border { Tag = "chevron", Width = 20, Height = 28, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), Child = Bind(Ui.Icon("", 11, "TextDim"), GlyphIcon.GlyphProperty, "Chevron") };
-        var icon = Bind(Bind(Ui.Icon("", 15), GlyphIcon.GlyphProperty, "Icon"), GlyphIcon.BrushProperty, "IconBrush"); icon.Margin = new Thickness(2, 0, 8, 0);
+        var chevron = new Border { Tag = "chevron", Width = 24, Height = 28, Background = Brushes.Transparent, Child = Bind(Ui.Icon("", 11, "TextDim"), GlyphIcon.GlyphProperty, "Chevron") };
+        var icon = Bind(Bind(Ui.Icon("", 15), GlyphIcon.GlyphProperty, "Icon"), GlyphIcon.BrushProperty, "IconBrush"); icon.Margin = new Thickness(0, 0, 8, 0);
         var name = Bind(BoundText("Name"), TextBlock.ForegroundProperty, "NameBrush");
         var lockIcon = Bind(Ui.Icon("\uE72E", 12, "Io"), IsVisibleProperty, "DeniedVis"); lockIcon.Margin = new Thickness(6, 0, 0, 0); Ui.Tip(lockIcon, Loc.T("ui.tree.denied.tip"));
         var first = Bind(Ui.Grid("Auto,Auto,Auto,Auto", "*", (chevron, 0, 0), (icon, 1, 0), (name, 2, 0), (lockIcon, 3, 0)), MarginProperty, "Indent");
@@ -151,7 +166,7 @@ public partial class MainWindow
         var track = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Ui.Res("Bg3"), Margin = new Thickness(8, 0), VerticalAlignment = VerticalAlignment.Center, Child = fill };
         var size = BoundText("SizeText", right: true, weight: FontWeight.SemiBold); var pct = BoundText("PctText", color: "TextDim", right: true); var files = BoundText("FilesText", color: "TextDim", right: true); var date = BoundText("DateText", color: "TextDim");
         size.Margin = pct.Margin = files.Margin = new Thickness(0, 0, 10, 0); date.Margin = new Thickness(8, 0, 0, 0);
-        return Ui.Grid(TreeCols, "28", (first, 0, 0), (track, 1, 0), (size, 2, 0), (pct, 3, 0), (files, 4, 0), (date, 5, 0));
+        return Ui.Grid(TreeCols, "28", (first, 0, 0), (track, 1, 0), (size, 2, 0), (pct, 3, 0), (Extra(files, 92), 4, 0), (Extra(date, 140), 5, 0));
     }
 
     static Control ExtRowView()
@@ -166,7 +181,7 @@ public partial class MainWindow
     static Control BigRowView()
     {
         var icon = Bind(Bind(Ui.Icon("", 15), GlyphIcon.GlyphProperty, "Icon"), GlyphIcon.BrushProperty, "IconBrush"); icon.HorizontalAlignment = HorizontalAlignment.Left;
-        var mid = Ui.Col(0, BoundText("Name"), BoundText("Folder", 11.5, "TextFaint")); mid.VerticalAlignment = VerticalAlignment.Center;
+        var mid = Ui.Col(0, BoundText("Name"), BoundText("Folder", 12, "TextFaint")); mid.VerticalAlignment = VerticalAlignment.Center;
         var g = Ui.Grid("26,*,80", "42", (icon, 0, 0), (mid, 1, 0), (BoundText("SizeText", right: true, weight: FontWeight.SemiBold), 2, 0));
         g.Margin = new Thickness(8, 0); return g;
     }
@@ -183,14 +198,17 @@ public partial class MainWindow
     {
         ClearAnalysis();
         ShowPage(MapView, "disk");
-        ScanTitle.Text = path; ScanSummary.Text = Loc.T("main.scan.scanning");
+        SetTitle(Shown(path), path); ScanSummary.Text = Loc.T("main.scan.scanning");
+        ((TextBlock)_reading.Children[1]).Text = Loc.T("main.drive.scanning"); ((TextBlock)_reading.Children[2]).Text = Shown(path); _readingBar.IsIndeterminate = _reading.IsVisible = true;
     }
+
+    void SetTitle(string name, string path) { ScanTitle.Text = name; ToolTip.SetTip(ScanTitle, path); }
 
     void ShowAnalysis(Node root, bool show = true, bool focus = true)
     {
-        _viewRoot = root;
+        _viewRoot = root; _reading.IsVisible = false;
         if (show) ShowPage(MapView, "disk");
-        ScanTitle.Text = root.FullPath;
+        SetTitle(Shown(root), root.FullPath);
         UpdateSummary();
         _expanded.Clear(); _expanded.Add(root);
         RebuildRows();
@@ -206,7 +224,7 @@ public partial class MainWindow
         Node Now(Node n) => n == null ? null : n.IsSmall ? Scanner.FindPath(tree, n.Parent?.FullPath ?? "")?.Children?.FirstOrDefault(c => c.IsSmall) : Scanner.FindPath(tree, n.FullPath);
         var root = Now(_viewRoot) ?? tree; var map = Now(Map.Root) ?? root;
         var open = _expanded.Select(Now).Where(n => n is { IsDir: true }).ToList();
-        _viewRoot = root; ScanTitle.Text = root.FullPath; UpdateSummary();
+        _viewRoot = root; SetTitle(Shown(root), root.FullPath); UpdateSummary();
         _expanded.Clear(); _expanded.Add(root); _expanded.UnionWith(open);
         RebuildRows(Now);
         FocusMap(map);
@@ -223,6 +241,7 @@ public partial class MainWindow
             if (drive.Used - r.Size > 1L << 30) free += " · " + Loc.F("main.summary.other", Fmt.Size(drive.Used - r.Size));
         }
         ScanSummary.Text = $"{Fmt.Size(r.Size)} · {Loc.P("main.n.files", r.Files, Fmt.Count(r.Files))} · {Loc.P("main.n.folders", r.Dirs, Fmt.Count(r.Dirs))}{free}";
+        ToolTip.SetTip(ScanSummary, ScanSummary.Text);   // the end can be cut off in a small window
     }
 
     // ---------- tree ----------
@@ -349,14 +368,14 @@ public partial class MainWindow
     }
 
     void ShowNodeStatus(Node n) => Status.Text = n.IsSmall
-        ? $"{n.PathText}   ·   {Fmt.Size(n.Size)}   ·   {Loc.T("main.node.small")}"
-        : $"{n.FullPath}   ·   {Fmt.Size(n.Size)}   ·   {(n.IsDir ? Loc.P("main.n.files", n.Files, Fmt.Count(n.Files)) : ExtTable.Name(n.Ext) is { Length: > 0 } x ? Loc.F("main.node.extfile", x) : Loc.T("main.node.file"))}   ·   {Fmt.Date(n.LastWrite)}";
+        ? $"{Shown(n)}   ·   {Fmt.Size(n.Size)}   ·   {Loc.T("main.node.small")}"
+        : $"{Shown(n)}   ·   {Fmt.Size(n.Size)}   ·   {(n.IsDir ? Loc.P("main.n.files", n.Files, Fmt.Count(n.Files)) : ExtTable.Name(n.Ext) is { Length: > 0 } x ? Loc.F("main.node.extfile", x) : Loc.T("main.node.file"))}   ·   {Fmt.Date(n.LastWrite)}";
 
     // ---------- map + side lists ----------
 
     void FocusMap(Node n) { Map.Root = n; MapInfo.Text = MapCaption(n); SelectOnMap(SelectedTreeNode()); }
     void MapUp() { if (Map.Root is { Parent: not null } cur && cur != _viewRoot) FocusMap(cur.Parent); }
-    static string MapCaption(Node n) => n == null ? "" : $"{n.FullPath}  ·  {Fmt.Size(n.Size)}";
+    string MapCaption(Node n) => n == null ? "" : $"{Shown(n)}  ·  {Fmt.Size(n.Size)}";
     void SelectOnMap(Node n) => Map.Selected = n == null || n == Map.Root ? null : n;
 
     async void UpdateSideLists()

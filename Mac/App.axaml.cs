@@ -2,6 +2,7 @@ using System.IO;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
 using Avalonia.Threading;
@@ -26,7 +27,21 @@ public partial class App : Application
         AvaloniaXamlLoader.Load(this);
         // the app's own menu at the top left of the screen. Avalonia looks for it only once, right after this method;
         // later it would show its "About Avalonia" menu instead, and this one must never be replaced by another object
-        NativeMenu.SetMenu(this, new NativeMenu { Item(Loc.T("tray.menu.settings"), OpenSettings), Item(Loc.T("settings.updates.check"), CheckForUpdates) });
+        var settings = Item(Loc.T("mac.bar.settings"), () => { if (_main != null && !_main.MenuKeyWasRecorded(",")) { if (_main.OverlayOpen) _main.BringToFront(); else OpenSettings(); } });
+        settings.Gesture = new KeyGesture(Key.OemComma, Ui.CmdKey);
+        NativeMenu.SetMenu(this, new NativeMenu { Item(Loc.T("mac.bar.about"), MacNative.ShowAbout), new NativeMenuItemSeparator(), settings, Item(Loc.T("mac.bar.check"), CheckForUpdates) });
+    }
+
+    /// <summary>Avalonia adds Services, Hide, Hide Others, Show All and Quit to the same menu, always in English: named like the rest once they are there.</summary>
+    internal static void NameMenu()
+    {
+        foreach (var i in NativeMenu.GetMenu(Current).Items.OfType<NativeMenuItem>())
+        {
+            var key = i.Header switch { "Services" => "services", "Hide Others" => "hideothers", "Show All" => "showall", "Quit" => "quit", "Hide " + AppPaths.Name => "hide", _ => null };
+            if (key == null) continue;
+            if (key == "hideothers") i.Gesture = new KeyGesture(Key.H, KeyModifiers.Meta | KeyModifiers.Alt);   // Avalonia gives it ⌥⌘Q
+            i.Header = Loc.T("mac.bar." + key);
+        }
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -60,6 +75,7 @@ public partial class App : Application
             // a click on the Dock icon while the window is hidden
             if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime act) act.Activated += (_, e) => { if (e.Kind == ActivationKind.Reopen) _main.BringToFront(); };
         }
+        Dispatcher.UIThread.Post(NameMenu);   // Avalonia has added its own items by now
         base.OnFrameworkInitializationCompleted();
     }
 
@@ -68,6 +84,7 @@ public partial class App : Application
         if (!_settings.IsNew) return;
         _settings.QuickKey = "CtrlAltS";
         _settings.Tray = true;
+        _settings.Width = 1280; _settings.Height = 800;   // a 13" MacBook has about 1440 x 790 points of room
         _settings.Save();
     }
 
@@ -90,7 +107,7 @@ public partial class App : Application
     void SetupMenus(IClassicDesktopStyleApplicationLifetime life)
     {
         var menu = new NativeMenu();
-        menu.Add(_quickItem = Item(QuickText, ShowQuick));
+        menu.Add(_quickItem = Item("", ShowQuick)); ShowQuickKey();
         menu.Add(Item(Loc.T("tray.menu.shortcut"), () => { _main.BringToFront(); _main.ShowSettings(atShortcut: true); }));
         menu.Add(Item(Loc.T("tray.menu.open"), _main.BringToFront));
         menu.Add(Item(Loc.T("tray.menu.care"), () => { _main.BringToFront(); _main.ShowCare(null); }));
@@ -102,7 +119,7 @@ public partial class App : Application
         MacOSProperties.SetIsTemplateIcon(tray, true);
         if (!OperatingSystem.IsMacOS()) tray.Clicked += (_, _) => _main.BringToFront();
         TrayIcon.SetIcons(this, new TrayIcons { tray });
-        life.Exit += (_, _) => tray.Dispose();
+        life.Exit += (_, _) => { tray.Dispose(); MacNative.EndIfStuck(); };
     }
 
     public static readonly (string key, string label, uint code, uint mods)[] QuickKeys =
@@ -131,11 +148,27 @@ public partial class App : Application
         var k = QuickKey(settings.QuickKey);
         bool off = k.key == "", ok = off || !(choosing && Hotkey.Taken(k.code, k.mods)) && Hotkey.Register(_quickCode = k.code, k.mods, ShowQuick);
         if (ok && !off) QuickLabel = k.label;
-        if (_quickItem != null) _quickItem.Header = QuickText;
+        ShowQuickKey();
         return ok;
     }
 
-    static string QuickText => Loc.T("tray.menu.quick") + (QuickLabel != null ? "  " + QuickLabel : "");
+    /// <summary>The shortcut in the menu of the menu bar icon: in its own column, or in the text if a menu can't have this key.</summary>
+    static void ShowQuickKey()
+    {
+        if (_quickItem == null) return;
+        var g = MenuGesture(QuickLabel);
+        _quickItem.Gesture = g; _quickItem.Header = Loc.T("tray.menu.quick") + (g == null && QuickLabel != null ? "  " + QuickLabel : "");
+    }
+
+    /// <summary>"⌃⌥S" as a menu key. Null for keys a menu can't show (Ş, ⌫…).</summary>
+    internal static KeyGesture MenuGesture(string label)
+    {
+        var name = label?.TrimStart('⌃', '⌥', '⇧', '⌘'); if (string.IsNullOrEmpty(name)) return null;
+        Key key = name.Length == 1 && name[0] is >= 'A' and <= 'Z' ? Key.A + (name[0] - 'A') : name.Length == 1 && name[0] is >= '0' and <= '9' ? Key.D0 + (name[0] - '0') : name == "Space" ? Key.Space
+            : name[0] == 'F' && int.TryParse(name[1..], out int n) && n is >= 1 and <= 19 ? Key.F1 + (n - 1) : Key.None;
+        if (key == Key.None) return null;
+        return new KeyGesture(key, (label.Contains('⌃') ? KeyModifiers.Control : 0) | (label.Contains('⌥') ? KeyModifiers.Alt : 0) | (label.Contains('⇧') ? KeyModifiers.Shift : 0) | (label.Contains('⌘') ? KeyModifiers.Meta : 0));
+    }
 
     /// <summary>With another keyboard layout the letter of a ready-made shortcut is on another key, and the key of an own one has another letter.</summary>
     static void LayoutChanged()

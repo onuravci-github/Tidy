@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Tidy.Care;
 
@@ -38,11 +39,11 @@ public sealed class CareView : UserControl
         foreach (var (key, name, glyph) in new[] { ("Cleaner", "cleaner", "\uE74D"), ("Startup", "startup", "\uE7E8"), ("Uninstall", "uninstall", "\uE71D"), ("Duplicates", "duplicates", "\uE8C8"), ("Security", "security", "\uEA18"), ("History", "history", "\uE81C") })
         {
             var icon = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(8), Background = Ui.Res("AccentSoft"), Child = Ui.Icon(glyph, 17, "AccentHover") };
-            var text = Ui.Col(1, Ui.Text(Loc.T($"care.view.{name}.title"), 13.5, weight: FontWeight.SemiBold), Ui.Text(Loc.T($"care.view.{name}.sub"), 11.5, "TextFaint")); text.VerticalAlignment = VerticalAlignment.Center;
+            var text = Ui.Col(1, Ui.Text(Loc.T($"care.view.{name}.title"), 13.5, weight: FontWeight.SemiBold), Ui.Text(Loc.T($"care.view.{name}.sub"), 12, "TextFaint")); text.VerticalAlignment = VerticalAlignment.Center;
             var b = new ToggleButton { Tag = key, Classes = { "tab" }, Height = 52, Padding = new Thickness(10, 0), HorizontalContentAlignment = HorizontalAlignment.Left, Content = Ui.Row(10, icon, text) };
             b.Click += (_, _) => Show(key); _nav.Add(b); nav.Children.Add(b);
         }
-        var g = Ui.Grid("250,12,*", "*", (Ui.Card(nav), 0, 0), (_page, 2, 0)); g.Margin = new Thickness(16, 8); Content = g;
+        var g = Ui.Grid("284,12,*", "*", (Ui.Card(nav), 0, 0), (_page, 2, 0)); g.Margin = new Thickness(16, 8, 16, 12); Content = g;
     }
 
     public void Show(string key)
@@ -79,6 +80,11 @@ sealed class CleanerPage : UserControl
     async void Measure()
     {
         if (_busy) return; _busy = true; Buttons(); _sum.Text = Loc.T("mac.clean.measuring");
+        if (_rows.Count == 0)
+        {
+            var wait = Ui.Empty("\uE74D", Loc.T("mac.clean.measuring"), ""); wait.Margin = new Thickness(0, 80);
+            wait.Children.Add(new ProgressBar { Width = 160, IsIndeterminate = true }); _list.Children.Clear(); _list.Children.Add(wait);
+        }
         var keep = _rows.ToDictionary(r => r.g.Key, r => r.c.IsChecked == true);
         var groups = await Task.Run(() => { var l = MacCleanerEngine.Build(CareView.Home, MacPrograms.IsRunning, MacPrograms.Installed()); foreach (var g in l) MacCleanerEngine.Measure(g, CancellationToken.None); return l; });
         _rows.Clear(); _list.Children.Clear();
@@ -89,7 +95,7 @@ sealed class CleanerPage : UserControl
             var mid = Ui.Col(3, Ui.Text(g.Name, 14, weight: FontWeight.SemiBold), Ui.Text(g.Explain, 12, "TextDim", wrap: true)); mid.Margin = new Thickness(12, 0);
             if (g.Open.Count > 0) mid.Children.Add(Ui.Text(Loc.P("cleaner.eng.note.blocked", g.Open.Count, string.Join(", ", g.Open)), 12, "Io", wrap: true));
             if (TrashNote(g) is string note) mid.Children.Add(Ui.Text(note, 12, "Io", wrap: true));
-            var size = Ui.Col(2, Ui.Text(g.Files > 0 ? Fmt.Size(g.Bytes) : "—", 14, weight: FontWeight.SemiBold), Ui.Text(g.Files > 0 ? Loc.P("cleaner.eng.files", g.Files, Fmt.Count(g.Files)) : Loc.T("mac.clean.nothing"), 11.5, "TextFaint")); size.VerticalAlignment = VerticalAlignment.Center; foreach (var t in size.Children) t.HorizontalAlignment = HorizontalAlignment.Right;
+            var size = Ui.Col(2, Ui.Text(g.Files > 0 ? Fmt.Size(g.Bytes) : "—", 14, weight: FontWeight.SemiBold), Ui.Text(g.Files > 0 ? Loc.P("cleaner.eng.files", g.Files, Fmt.Count(g.Files)) : Loc.T("mac.clean.nothing"), 12, "TextFaint")); size.VerticalAlignment = VerticalAlignment.Center; foreach (var t in size.Children) t.HorizontalAlignment = HorizontalAlignment.Right;
             var row = Ui.Grid("Auto,Auto,*,Auto", "Auto", (c, 0, 0), (Ui.Icon(g.Glyph, 20, "AccentHover"), 1, 0), (mid, 2, 0), (size, 3, 0)); row.Margin = new Thickness(12, 12); _list.Children.Add(row); _list.Children.Add(CareView.Line());
         }
         _busy = false; Sum();
@@ -118,7 +124,7 @@ sealed class CleanerPage : UserControl
             try { await Task.Run(() => MacCleanerEngine.Measure(trash, CancellationToken.None)); } finally { _busy = false; Buttons(); }
             if (TrashNote(trash) is string t) note = "\n\n" + t;
         }
-        if (!await _w.Ask(Loc.T("mac.clean.confirm.title"), Loc.F("mac.clean.confirm.text", Fmt.Size(pick.Sum(g => g.Bytes))) + note, Loc.T("mac.clean.go"), true, string.Join("\n", pick.Select(g => $"{g.Name} · {Fmt.Size(g.Bytes)}")))) return;
+        if (!await _w.Ask(Loc.T("mac.clean.confirm.title"), Loc.F("mac.clean.confirm.text", Fmt.Size(pick.Sum(g => g.Bytes))) + note, Loc.T("mac.clean.go"), true, string.Join("\n", pick.Select(g => $"{g.Name} · {Fmt.Size(g.Bytes)}")), noReturn: true)) return;
         _busy = true; Buttons(); _sum.Text = Loc.T("mac.clean.busy");
         long bytes = 0; int files = 0; var deleted = new List<string>(); bool trashFailed = false;
         foreach (var g in pick) { var (b, f, ok) = await MacCleanerEngine.Clean(g, MacPrograms.IsRunning, deleted, CancellationToken.None); bytes += b; files += f; trashFailed |= !ok; }
@@ -147,7 +153,7 @@ sealed class StartupPage : UserControl
         if (items.Count == 0) { var e = Ui.Empty("\uE7E8", Loc.T("mac.start.none"), Loc.T("mac.start.none.text")); e.Margin = new Thickness(0, 80); _list.Children.Add(e); return; }
         foreach (var i in items)
         {
-            var sw = new ToggleSwitch { IsChecked = i.On, OnContent = "", OffContent = "", IsEnabled = i.Mine, MinWidth = 0 }; bool busy = false;
+            var sw = new ToggleSwitch { IsChecked = i.On, OnContent = "", OffContent = "", IsEnabled = i.Mine, MinWidth = 0, Margin = new Thickness(12, 0, -12, 0) }; bool busy = false;
             sw.IsCheckedChanged += async (_, _) => { if (busy) return; busy = true; bool on = sw.IsChecked == true; if (!await MacStartupEngine.Set(i, on)) { sw.IsChecked = !on; _w.SetStatus(Loc.T("mac.start.failed")); } busy = false; };
             var text = Ui.Col(2, Ui.Text(i.Label, 13.5, weight: FontWeight.SemiBold), Ui.Text(i.Program, 12, "TextFaint"));
             if (i.Missing) text.Children.Add(Ui.Text(Loc.T("mac.start.missing"), 12, "Io")); if (i.Unknown) text.Children.Add(Ui.Text(Loc.T("mac.start.unknown"), 12, "TextDim")); if (!i.Mine) text.Children.Add(Ui.Text(Loc.T("mac.start.all"), 12, "TextDim"));
@@ -158,12 +164,13 @@ sealed class StartupPage : UserControl
 
 sealed class AppsPage : UserControl
 {
-    readonly MainWindow _w; readonly StackPanel _list = new(); readonly TextBox _find = new() { PlaceholderText = Loc.T("mac.apps.find"), Width = 220 }; readonly Border _dock = Ui.Card(null, new Thickness(16, 10));
-    List<(AppEntry a, long size)> _apps = new(); bool _removing;
+    readonly MainWindow _w; readonly StackPanel _list = new(); readonly TextBox _find = new() { PlaceholderText = Loc.T("mac.apps.find"), Classes = { "plain" }, VerticalAlignment = VerticalAlignment.Center }; readonly Border _dock = Ui.Card(null, new Thickness(16, 10));
+    List<(AppEntry a, long size)> _apps = new(); bool _removing; int _fill;
     public AppsPage(MainWindow w)
     {
         _w = w; _find.TextChanged += (_, _) => Fill(); _dock.IsVisible = false; _dock.Margin = new Thickness(0, 0, 0, 12);
-        Content = Ui.Grid("*", "Auto,Auto,*", (CareView.Head(Loc.T("care.view.uninstall.title"), Loc.T("mac.apps.intro"), _find), 0, 0), (_dock, 0, 1), (Ui.Card(new ScrollViewer { Content = _list }, new Thickness(6)), 0, 2));
+        var find = Ui.Field(_find, 32, 14); find.Width = 240;
+        Content = Ui.Grid("*", "Auto,Auto,*", (CareView.Head(Loc.T("care.view.uninstall.title"), Loc.T("mac.apps.intro"), find), 0, 0), (_dock, 0, 1), (Ui.Card(new ScrollViewer { Content = _list }, new Thickness(6)), 0, 2));
         AttachedToVisualTree += (_, _) => { Load(); ShowDock(); };
     }
     async void Load()
@@ -173,12 +180,25 @@ sealed class AppsPage : UserControl
     }
     void Fill()
     {
-        _list.Children.Clear(); var q = Fold.Str(_find.Text ?? "");
+        _list.Children.Clear(); var q = Fold.Str(_find.Text ?? ""); var icons = new List<(AppEntry a, Image image, GlyphIcon glyph)>();
         foreach (var (a, size) in _apps.Where(x => Fold.Str(x.a.Name).Contains(q)))
         {
-            var row = Ui.Grid("36,*,100,Auto", "Auto", (Ui.Icon("\uE71D", 18, "AccentHover"), 0, 0), (Ui.Col(1, Ui.Text(a.Name, 13.5, weight: FontWeight.SemiBold), Ui.Text(a.Path, 11.5, "TextFaint")), 1, 0), (Ui.Text(size > 0 ? Fmt.Size(size) : "", 13), 2, 0), (Ui.Button("\uE74D", Loc.T("mac.apps.remove"), () => Remove(a, size)), 3, 0)); row.Margin = new Thickness(8, 7); _list.Children.Add(row); _list.Children.Add(CareView.Line());
+            var icon = new Image { Width = 32, Height = 32 }; RenderOptions.SetBitmapInterpolationMode(icon, BitmapInterpolationMode.HighQuality);
+            var glyph = Ui.Icon("\uE71D", 20, "AccentHover"); icons.Add((a, icon, glyph));
+            var row = Ui.Grid("44,*,100,Auto", "Auto", (new Panel { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Left, Children = { glyph, icon } }, 0, 0), (Ui.Col(1, Ui.Text(a.Name, 13.5, weight: FontWeight.SemiBold), Ui.Text(a.Path, 12, "TextFaint")), 1, 0), (Ui.Text(size > 0 ? Fmt.Size(size) : "", 13), 2, 0), (Ui.Button("\uE74D", Loc.T("mac.apps.remove"), () => Remove(a, size)), 3, 0)); row.Margin = new Thickness(12, 7); _list.Children.Add(row); _list.Children.Add(CareView.Line());
         }
         if (_list.Children.Count == 0) { var e = Ui.Empty("\uE71D", Loc.T("mac.apps.none"), ""); e.Margin = new Thickness(0, 80); _list.Children.Add(e); }
+        Icons(icons);
+    }
+    /// <summary>The apps' own icons, the top of the list first. Not all at once: the queue behind them is short.</summary>
+    async void Icons(List<(AppEntry a, Image image, GlyphIcon glyph)> rows)
+    {
+        int fill = ++_fill;
+        foreach (var part in rows.Chunk(100))
+        {
+            foreach (var (a, image, glyph) in part.Reverse()) Thumbs.Icon(a.Path, p => { if (p == null) return; image.Source = p.Image; glyph.IsVisible = false; });   // what is asked last comes first
+            await Task.Delay(1500); if (fill != _fill) return;
+        }
     }
     async void Remove(AppEntry a, long size)
     {
@@ -302,8 +322,8 @@ sealed class HistoryPage : UserControl
         {
             string mod = e.Module switch { "Duplicates" => Loc.T("dup.eng.module"), "Cleanup" or "Startup" or "Programs" => Loc.T("care.history.module." + e.Module.ToLowerInvariant()), _ => e.Module };
             var what = Ui.Col(2, Ui.Text(e.Undone ? Loc.F("care.history.undone", e.Title) : e.Title, 13, e.Undone ? "TextFaint" : "Text", wrap: true));
-            if (!string.IsNullOrEmpty(e.Detail)) { var d = Ui.Text(e.Detail, 11.5, "TextFaint", wrap: true); d.MaxLines = 3; what.Children.Add(d); }
-            var row = Ui.Grid("130,*,Auto", "Auto", (Ui.Col(2, Ui.Text(e.Time.ToString("dd.MM.yyyy HH:mm", Fmt.Culture), 12, "TextDim"), Ui.Text(mod, 11.5, "TextFaint")), 0, 0), (what, 1, 0));
+            if (!string.IsNullOrEmpty(e.Detail)) { var d = Ui.Text(e.Detail, 12, "TextFaint", wrap: true); d.MaxLines = 3; what.Children.Add(d); }
+            var row = Ui.Grid("130,*,Auto", "Auto", (Ui.Col(2, Ui.Text(e.Time.ToString("dd.MM.yyyy HH:mm", Fmt.Culture), 12, "TextDim"), Ui.Text(mod, 12, "TextFaint")), 0, 0), (what, 1, 0));
             if (ChangeLog.CanUndo(e)) { var b = Ui.Button(null, Loc.T("care.history.undo"), async () => { var (ok, msg) = await Task.Run(() => ChangeLog.Undo(e)); _w.SetStatus(ok ? Loc.F("care.history.status.undone", e.Title) : Loc.F("care.history.status.failed", msg)); }); Grid.SetColumn(b, 2); row.Children.Add(b); }
             row.Margin = new Thickness(12, 8); _list.Children.Add(row); _list.Children.Add(CareView.Line());
         }
@@ -322,9 +342,11 @@ sealed class DuplicatesPage : UserControl
         if (Environment.GetEnvironmentVariable("TIDY_DEMO") is { Length: > 0 } demo) { _opt.ScanRoots = new[] { demo }; _opt.ExcludedDirs = Array.Empty<string>(); _opt.HomeDirs = new[] { CareView.Home }; }   // the demo folder lies in a temp folder
         _find = Ui.Button("\uE721", Loc.T("dup.find"), () => _ = Find(), "accent"); _suggest = Ui.Button("\uE73E", Loc.T("dup.suggest"), Suggest, tip: Loc.T("dup.suggest.tip")); _clear = Ui.Button(null, Loc.T("dup.clear"), () => { DuplicatesEngine.ClearSelection(_shown); Rows(); }, "ghost");
         _delete = Ui.Button("\uE74D", Loc.T("dup.delete"), Delete, "danger"); _cancel = Ui.Button(null, Loc.T("dup.cancel"), () => _cts?.Cancel()); _cancel.IsVisible = false;
-        var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) }; _find.Margin = new Thickness(0, 0, 20, 0); bar.Children.Add(_find); bar.Children.Add(Ui.Text(Loc.T("dup.minsize"), 12, "TextFaint", margin: new Thickness(0, 0, 10, 0)));
-        var sizes = new[] { ("100 KB", 100L << 10), ("1 MB", 1L << 20), ("10 MB", 10L << 20), ("100 MB", 100L << 20) }.Select(x => Ui.Chip(null, x.Item1, x.Item2)).ToArray(); Func<object> size = null; size = Ui.OneOf(sizes, _opt.MinSize, () => { _opt.MinSize = (long)size(); Filter(); }); bar.Children.AddRange(sizes); bar.Children.Add(Ui.Divider(12)); bar.Children.Add(Ui.Text(Loc.T("dup.kinds"), 12, "TextFaint", margin: new Thickness(0, 0, 10, 0)));
-        foreach (var k in DuplicatesEngine.MainKinds) { var c = Ui.Chip(Kinds.Glyph(k), Loc.T("dup.kinds." + k.ToString().ToLowerInvariant())); c.IsChecked = true; c.Click += (_, _) => { if (c.IsChecked == true) _opt.Kinds.Add(k); else _opt.Kinds.Remove(k); Filter(); }; bar.Children.Add(c); }
+        static TextBlock Label(string key) => Ui.Text(Loc.T(key), 12, "TextFaint", margin: new Thickness(0, 0, 10, 0));
+        var sizes = new[] { ("100 KB", 100L << 10), ("1 MB", 1L << 20), ("10 MB", 10L << 20), ("100 MB", 100L << 20) }.Select(x => Ui.Chip(null, x.Item1, x.Item2)).ToArray(); Func<object> size = null; size = Ui.OneOf(sizes, _opt.MinSize, () => { _opt.MinSize = (long)size(); Filter(); });
+        var kinds = Ui.Row(0, Label("dup.kinds"));
+        foreach (var k in DuplicatesEngine.MainKinds) { var c = Ui.Chip(Kinds.Glyph(k), Loc.T("dup.kinds." + k.ToString().ToLowerInvariant())); c.IsChecked = true; c.Click += (_, _) => { if (c.IsChecked == true) _opt.Kinds.Add(k); else _opt.Kinds.Remove(k); Filter(); }; kinds.Children.Add(c); }
+        var bar = Ui.Groups(_find, Ui.Row(0, sizes.Prepend<Control>(Label("dup.minsize")).ToArray()), kinds); bar.Margin = new Thickness(0, 0, 0, 12);
         _list = new ListBox { IsVisible = false, ItemTemplate = new FuncDataTemplate<object>((o, _) => o is DupGroup g ? GroupRow(g) : o is DupFile f ? FileRow(f) : new Panel()) };
         _head = Ui.Grid("*,Auto", "52", (_sum, 0, 0), (Ui.Row(8, _suggest, _clear), 1, 0)); _head.Margin = new Thickness(18, 0, 12, 0); _head.IsVisible = false;
         var foot = Ui.Grid("*,Auto", "Auto", (Ui.Row(12, _bar, _cancel, _sel), 0, 0), (_delete, 1, 0)); foot.Margin = new Thickness(2, 12, 0, 0);
@@ -374,11 +396,11 @@ sealed class DuplicatesPage : UserControl
 
     Control FileRow(DupFile f)
     {
-        var c = new CheckBox { IsChecked = f.Checked, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center }; Ui.Tip(c, Loc.T("dup.file.check.tip")); var tag = Ui.Text("", 11.5, "TextFaint", margin: new Thickness(10, 0));
+        var c = new CheckBox { IsChecked = f.Checked, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center }; Ui.Tip(c, Loc.T("dup.file.check.tip")); var tag = Ui.Text("", 12, "TextFaint", margin: new Thickness(10, 0));
         void Paint() { tag.Text = Loc.T(f.Checked ? "dup.file.tag.delete" : "dup.file.tag.keep"); tag.Foreground = Ui.Res(f.Checked ? "Danger" : "Music"); } Paint(); bool busy = false;
         c.IsCheckedChanged += (_, _) => { if (busy) return; var why = DuplicatesEngine.SetChecked(f, c.IsChecked == true); if (why != null) { busy = true; c.IsChecked = false; busy = false; _w.SetStatus(why); } Paint(); Buttons(); };
         var show = Ui.Button("\uEC50", null, () => Files.Reveal(f.Path), "icon", Loc.T("dup.file.show.tip")); show.Height = show.Width = 28;
-        var r = Ui.Grid("Auto,*,Auto,Auto", "34", (c, 0, 0), (Ui.Text(f.Path, 12.5, "TextDim"), 1, 0), (tag, 2, 0), (show, 3, 0)); r.Margin = new Thickness(34, 0, 10, 0); return r;
+        var r = Ui.Grid("Auto,*,Auto,Auto", "34", (c, 0, 0), (Ui.Text(f.Path, color: "TextDim"), 1, 0), (tag, 2, 0), (show, 3, 0)); r.Margin = new Thickness(34, 0, 10, 0); return r;
     }
 
     public void Suggest() { int n = DuplicatesEngine.ApplySuggestion(_shown, _opt); Rows(); _w.SetStatus(Loc.P("dup.suggest.status", n, Fmt.Count(n)) + " " + Loc.T("dup.suggest.status.review")); }

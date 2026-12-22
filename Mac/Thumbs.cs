@@ -6,7 +6,9 @@ namespace Tidy;
 public sealed record Pic(Bitmap Image, bool IsIcon);
 
 /// <summary>
-/// Pictures for the search results, drawn by macOS (Quick Look and Finder icons) in the background; the newest request comes first.
+/// Pictures for the search results, made in the background; the newest request comes first. Picture files are read inside this
+/// process; films and documents are drawn by Quick Look, icons by the Finder's icon service. Each has threads of its own, so a
+/// service that doesn't answer never holds up the others; for an app its own icon file is the substitute, for the rest the drawn icon.
 /// Files that are only in iCloud are never downloaded for this. Used from the UI thread only, so nothing here needs a lock.
 /// </summary>
 public static class Thumbs
@@ -17,7 +19,9 @@ public static class Thumbs
 
     sealed class Job { public string Key, Path, Ext; public long Size; public bool Item, Picture; public int Px; public readonly List<Action<Pic>> Done = new(); }
 
-    static readonly Worker System_ = new("file icons", 15000);
+    static readonly Worker Files_ = new("files", 4000), Icons_ = new("file icons", 4000);
+    static readonly Worker[] Images_ = { new("pictures 1", 8000), new("pictures 2", 8000) }; static int _turn;
+    static Worker Reader => Images_[_turn++ & 1] is { Healthy: true } w ? w : Images_[_turn & 1];
     static readonly LinkedList<Job> Queue = new(); static readonly Dictionary<string, Job> Waiting = new();
     static readonly Dictionary<string, Pic> Cache = new(); static readonly Queue<string> SmallKeys = new(), BigKeys = new();
     static readonly HashSet<string> None = new(); static long _noneSince;   // asked in the last ten minutes: there is nothing
@@ -100,7 +104,7 @@ public static class Thumbs
         Pic p = null;
         try { p = await Load(j); } catch (Exception e) { App.LogError(e); }
         _running--; Waiting.Remove(j.Key);
-        if (p == null) { if (!System_.Stuck) None.Add(j.Key); }
+        if (p == null) { if (Icons_.Healthy && Images_.All(w => w.Healthy) && MacNative.QuickLookAnswers) None.Add(j.Key); }
         else
         {
             Cache[j.Key] = p; var keys = j.Px > Small ? BigKeys : SmallKeys; keys.Enqueue(j.Key);
@@ -114,20 +118,33 @@ public static class Thumbs
     static async Task<Pic> Load(Job j)
     {
 #if LOCAL_TESTS
-        if (TestWait != null) await TestWait(j.Path);
+        if (TestWait != null) { await TestWait(j.Path); return null; }   // only the order counts, macOS isn't asked
         if (TestIcon != null && !OperatingSystem.IsMacOS() && !(j.Picture && Direct(j.Ext))) return TestIcon(j.Item ? j.Path : j.Ext) is { } t ? new Pic(t, true) : null;
 #endif
         // no answer (a server that is gone): treated like a file that isn't here
-        if (j.Picture && !await System_.Ask(() => MacNative.IsCloudOnly(j.Path), true, 4000))
+        if (j.Picture && !await Files_.Ask(() => MacNative.IsCloudOnly(j.Path), true, 4000))
         {
-            var b = await MacNative.QuickLookPicture(j.Path, j.Px);
+            Bitmap b = null; bool image = Kinds.OfExt(j.Ext) == Kind.Image;
+            if (image && j.Size <= 300 << 20) b = await Reader.Ask(() => MacNative.DecodeImage(j.Path, j.Px), null, 8000);
             if (b == null && Direct(j.Ext) && j.Size <= 40 << 20)
-                b = await Task.Run(() => { try { using var f = File.OpenRead(j.Path); return Bitmap.DecodeToWidth(f, j.Px); } catch { return null; } });
+                b = await Reader.Ask(() => { try { using var f = File.OpenRead(j.Path); return Bitmap.DecodeToWidth(f, j.Px); } catch { return null; } }, null, 8000);
+            if (b == null && !Direct(j.Ext)) b = await MacNative.QuickLookPicture(j.Path, j.Px);
             if (b != null) return new Pic(b, false);
         }
-        var icon = await System_.Ask(() => MacNative.FinderIcon(j.Item ? j.Path : null, j.Ext, Math.Min(j.Px, 256)), null, 15000);
-        if (icon == null && j.Item) icon = await MacNative.QuickLookPicture(j.Path, Math.Min(j.Px, 256), icon: true);
-        return icon == null ? null : new Pic(icon, true);
+        return await FinderIcon(j) is { } icon ? new Pic(icon, true) : null;
+    }
+
+    /// <summary>The icon Finder shows. When its service has just failed to answer, an app's own file comes first.</summary>
+    static async Task<Bitmap> FinderIcon(Job j)
+    {
+        int px = Math.Min(j.Px, 256); bool app = j.Item && IsApp(j.Path);
+        Task<Bitmap> Own() => Files_.Ask(() => AppIconFile.Read(j.Path, px), null, 4000);
+        if (app && !Icons_.Healthy && await Own() is { } own) return own;
+        var icon = await Icons_.Ask(() => MacNative.FinderIcon(j.Item ? j.Path : null, j.Ext, px), null, 4000);
+        if (icon == null && app) icon = await Own();
+        // Quick Look takes its icons from the same service: only asked while that one answers
+        if (icon == null && j.Item && Icons_.Healthy) icon = await MacNative.QuickLookPicture(j.Path, px, icon: true);
+        return icon;
     }
 
     /// <summary>Gives the memory back when no window shows pictures any more.</summary>

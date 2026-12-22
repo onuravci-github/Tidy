@@ -182,7 +182,7 @@ static partial class MacTests
         w.ShowCare("Xcode"); Pump(0.5); shot("7g-Xcode"); var page = Find<XcodePage>(); var ticks = page.GetVisualDescendants().OfType<CheckBox>().ToList(); Check("Xcode list: nothing is ticked", ticks.Count > 5 && ticks.All(c => c.IsChecked == false), ticks.Count);
         ticks[2].IsChecked = true; ticks[4].IsChecked = true; Pump(0.2); page.GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd(); shot("7h-Xcode-end");
         var delete = page.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("danger")); Check("Xcode list: can delete what is ticked", delete.IsEnabled); delete.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); shot("7i-Xcode-question");
-        int before = f.Devices.Count; w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null); Pump(8, () => f.Devices.Count < before && page.GetVisualDescendants().OfType<CheckBox>().Count() < ticks.Count); shot("7j-Xcode-after");
+        int before = f.Devices.Count; w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null); Pump(1); Check("Xcode list: Return doesn't delete for good", f.Devices.Count == before && w.OverlayOpen); Click(w, w.GetVisualDescendants().OfType<Button>().Last(b => b.Classes.Contains("danger") && b.IsEffectivelyVisible)); Pump(8, () => f.Devices.Count < before && page.GetVisualDescendants().OfType<CheckBox>().Count() < ticks.Count); shot("7j-Xcode-after");
         Check("Xcode list: gone after the question, measured again", f.Devices.Count == before - 1 && page.GetVisualDescendants().OfType<CheckBox>().Count() == ticks.Count - 2, $"{before} {f.Devices.Count}"); w.ShowCare("Cleaner"); Pump(1);
     }
 }

@@ -16,9 +16,16 @@ public sealed class AppEntry
         ("/System/Applications", true), ("/System/Applications/Utilities", true),
     };
 
+#if LOCAL_TESTS
+    internal static List<AppEntry> ForTest;   // pictures of the app list on Windows
+#endif
+
     /// <summary>All apps, or only those the user installed.</summary>
     public static List<AppEntry> List(bool withSystem)
     {
+#if LOCAL_TESTS
+        if (ForTest != null) return ForTest.ToList();
+#endif
         var l = new List<AppEntry>();
         void From(string dir, int depth)
         {

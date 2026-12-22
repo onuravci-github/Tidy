@@ -14,6 +14,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace Tidy;
 
@@ -35,19 +36,16 @@ public partial class MainWindow : Window
     Node _viewRoot;
     readonly HashSet<Node> _expanded = new();
 
-    /// <summary>
-    /// The height of a Mac title bar. macOS puts the three window buttons in its middle and Avalonia can't move them,
-    /// so everything else up there is made small enough to sit on the same line.
-    /// </summary>
-    const double TitleBar = 28;
+    /// <summary>The height of the bar at the top. macOS keeps its three window buttons higher up; PlaceButtons puts them in the middle of it.</summary>
+    internal const double TitleBar = 52;
 
     // page parts
-    readonly Grid Root = new() { RowDefinitions = new RowDefinitions(FormattableString.Invariant($"{TitleBar + 10},*,28")) };
+    readonly Grid Root = new() { RowDefinitions = new RowDefinitions(FormattableString.Invariant($"{TitleBar},*,32")) };
     readonly Panel _pages = new();
     readonly TextBlock Status = Ui.Text("", 12, "TextDim"), IndexStatus = Ui.Text("", 12, "TextFaint"), DeleteText = Ui.Text("", 12, "TextDim");
     readonly StackPanel _nav;
-    readonly GlyphIcon _navIcon = Ui.Icon("\uEDA2", 17, "AccentHover");
-    readonly TextBlock _navName = Ui.Text("", 15, weight: FontWeight.SemiBold);
+    readonly GlyphIcon _navIcon = Ui.Icon("\uEDA2", 20, "AccentHover");
+    readonly TextBlock _navName = Ui.Text("", 17, weight: FontWeight.SemiBold);
     readonly ProgressBar _scanBar = new() { Width = 160, Height = 4, MinHeight = 4, Maximum = 1, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
     readonly Control LaunchView, HomeView, MapView, SearchView;
     readonly ContentControl CareHost = new() { IsVisible = false };
@@ -66,7 +64,8 @@ public partial class MainWindow : Window
         Scanner.SmallLimit = Math.Max(0, _settings.SmallFileKB) * 1024;
         _drives = MacDisks.List(startupOnly: true);   // the others follow in Start, in the background
 
-        _nav = Ui.Row(10, Ui.Divider(2), Ui.Button("\uE72B", Loc.T("ui.top.backhome"), ShowLaunch, "ghost", Loc.T("ui.top.backhome.tip")), _navIcon, _navName);
+        Places.DiskName = DiskName;
+        _nav = Ui.Row(12, Ui.Button("\uE80F", Loc.T("ui.top.backhome"), ShowLaunch, "nav", Loc.T("ui.top.backhome.tip")), Ui.Row(8, _navIcon, _navName));
         _nav.IsVisible = false;
         Root.Children.Add(BuildTitleBar());
         _pages.Children.AddRange(new[] { LaunchView = BuildLaunch(), HomeView = BuildHome(), MapView = BuildMap(), SearchView = BuildSearch(), CareHost });
@@ -74,12 +73,20 @@ public partial class MainWindow : Window
         Root.Children.Add(BuildStatusBar());
         Content = Root;
 
-        SetupLive();
+        SetupMenus(); SetupLive();
         _progressTimer.Tick += (_, _) => UpdateProgress();
         _indexTimer.Tick += (_, _) => { _indexTimer.Stop(); RebuildIndex(); };
         _launchTimer.Tick += (_, _) => UpdateLaunch();
         AddHandler(KeyDownEvent, Window_KeyDown, RoutingStrategies.Tunnel);
         Closing += OnClosing;
+        Opened += (_, _) => { FitScreen(); PlaceButtons(); }; SizeChanged += (_, _) => PlaceButtons(); Activated += (_, _) => PlaceButtons(); Deactivated += (_, _) => PlaceButtons();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property != WindowStateProperty) return;
+            // full screen has no window buttons, so the logo moves to the edge
+            if (MacBar) _barLine.Margin = new Thickness(WindowState == WindowState.FullScreen ? 16 - LogoPad : ButtonsRoom, 0, 12, 0);
+            PlaceButtons(); DispatcherTimer.RunOnce(PlaceButtons, TimeSpan.FromSeconds(1.2));   // once more after the full screen animation
+        };
         ShowLaunch();
     }
 
@@ -139,52 +146,66 @@ public partial class MainWindow : Window
     // ---------- frame ----------
 
     TextBox SearchBox;
-    Border _searchBorder;
+    Border _searchBorder; Grid _barLine;
+
+    /// <summary>The logo starts at 92, right of the three window buttons (its button begins a little earlier). In the preview on Windows they are at the other end.</summary>
+    const double LogoPad = 9, ButtonsRoom = 92 - LogoPad;
+    internal static bool MacBar = OperatingSystem.IsMacOS();
 
     Control BuildTitleBar()
     {
         using var s = AssetLoader.Open(new Uri("avares://Tidy/Assets/Tidy-512.png"));
-        var logo = new Image { Source = Bitmap.DecodeToWidth(s, 64), Width = 20, Height = 20 };
+        var logo = new Image { Source = Bitmap.DecodeToWidth(s, 96), Width = 28, Height = 28 };
         var home = Ui.Button(null, "", ShowLaunch, "ghost", Loc.T("ui.top.logo.tip"));
-        home.Height = 26; home.Content = Ui.Row(8, logo, Ui.Text("Tidy", 15, weight: FontWeight.SemiBold));
+        home.Height = 36; home.Content = Ui.Row(8, logo, Ui.Text("Tidy", 16, weight: FontWeight.SemiBold));
 
-        SearchBox = new TextBox { PlaceholderText = Loc.T("ui.search.hint"), FontSize = 13, Classes = { "plain" }, VerticalAlignment = VerticalAlignment.Center };
+        SearchBox = new TextBox { PlaceholderText = Loc.T("ui.search.hint"), FontSize = 14, Classes = { "plain" }, VerticalAlignment = VerticalAlignment.Center };
         var clear = Ui.Button("\uE711", null, () => { SearchBox.Text = ""; SearchBox.Focus(); }, "icon", Loc.T("ui.search.clear.tip"));
-        clear.Width = clear.Height = 20; clear.IsVisible = false; ((GlyphIcon)clear.Content).Size = 9;
-        var key = new Border { Background = Ui.Res("Bg3"), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 0), Margin = new Thickness(0, 0, 5, 0), Child = Ui.Text("⌘F", 11, "TextDim"), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        clear.Width = clear.Height = 28; clear.Margin = new Thickness(0, 0, 2, 0); clear.IsVisible = false; ((GlyphIcon)clear.Content).Size = 11;
+        var key = new Border { Background = Ui.Res("Bg3"), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1), Margin = new Thickness(0, 0, 7, 0), Child = Ui.Text("⌘F", 12, "TextDim"), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         SearchBox.TextChanged += (_, _) => { clear.IsVisible = !string.IsNullOrEmpty(SearchBox.Text); key.IsVisible = !clear.IsVisible; };
-        _searchBorder = new Border
-        {
-            MaxWidth = 600, Height = 24, Margin = new Thickness(24, 0), CornerRadius = new CornerRadius(7), VerticalAlignment = VerticalAlignment.Center, Background = Ui.Res("Bg2"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(1),
-            Child = Ui.Grid("32,*,Auto", "*", (Ui.Icon("\uE721", 13, "TextDim"), 0, 0), (SearchBox, 1, 0), (Ui.Row(0, key, clear), 2, 0)),
-        };
-        SearchBox.GotFocus += (_, _) => _searchBorder.BorderBrush = Ui.Res("Accent");
-        SearchBox.LostFocus += (_, _) => _searchBorder.BorderBrush = Ui.Res("Line");
+        _searchBorder = Ui.Field(SearchBox, 34, 15, Ui.Row(0, key, clear)); _searchBorder.Margin = new Thickness(16, 0, 12, 0);
 
-        // the three window buttons sit on the left on a Mac (on the right in the development preview)
-        bool mac = OperatingSystem.IsMacOS();
         var set = Ui.Button("\uE713", null, ShowSettings, "icon", Loc.T("ui.top.settings.tip")); var help = Ui.Button("\uE897", null, ShowHelp, "icon", Loc.T("ui.top.help.tip"));
-        set.Height = help.Height = 26; foreach (var b in _nav.Children.OfType<Button>()) b.Height = 26;
-        var line = Ui.Grid("Auto,*,Auto", "*", (Ui.Row(6, home, _nav), 0, 0), (_searchBorder, 1, 0), (Ui.Row(4, set, help), 2, 0));
-        line.Height = TitleBar; line.VerticalAlignment = VerticalAlignment.Top;
-        line.Margin = new Thickness(mac ? 78 : 10, 0, mac ? 10 : 150, 0);
-        // the whole strip moves the window, also the free space below the line
+        foreach (var b in new[] { set, help }) { b.Width = b.Height = 36; ((GlyphIcon)b.Content).Size = 18; }
+        // the search box is always at the same place: 420 wide, less in a small window
+        var line = _barLine = Ui.Grid("Auto,*,100*,Auto", "*", (Ui.Row(12, home, _nav), 0, 0), (_searchBorder, 2, 0), (Ui.Row(4, set, help), 3, 0));
+        line.ColumnDefinitions[2].MaxWidth = 420 + _searchBorder.Margin.Left + _searchBorder.Margin.Right;
+        line.Margin = new Thickness(MacBar ? ButtonsRoom : 2, 0, MacBar ? 12 : 150, 0);
+        // every free part of the bar moves the window
         var bar = new Panel { Background = Brushes.Transparent, Children = { line } };
         bar.PointerPressed += (_, e) =>
         {
-            if (!e.GetCurrentPoint(bar).Properties.IsLeftButtonPressed || e.Handled) return;
-            if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-            else BeginMoveDrag(e);
+            if (!e.GetCurrentPoint(bar).Properties.IsLeftButtonPressed || e.Handled || e.Source is Visual v && v.GetSelfAndVisualAncestors().Any(x => x is Button)) return;
+            if (e.ClickCount == 2) Zoom(); else BeginMoveDrag(e);
+#if LOCAL_TESTS
+            BarPressesForTest++;
+#endif
         };
         return bar;
     }
 
+#if LOCAL_TESTS
+    internal int BarPressesForTest;
+#endif
+
+    void Zoom() { if (WindowState != WindowState.FullScreen) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; }
+
+    /// <summary>The system's window buttons in line with the logo.</summary>
+    void PlaceButtons()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        void Now() { if (IsVisible && WindowState != WindowState.FullScreen) MacNative.CenterWindowButtons(this, TitleBar, 20); }
+        try { Now(); Dispatcher.UIThread.Post(Now, DispatcherPriority.Background); }   // once more after macOS has laid out its part
+        catch (Exception e) { App.LogError(e); }
+    }
+
     Control BuildStatusBar()
     {
-        DeleteText.IsVisible = false; DeleteText.MaxWidth = 420; DeleteText.Cursor = new Cursor(StandardCursorType.Hand);
+        DeleteText.IsVisible = false; DeleteText.MaxWidth = 420;
         DeleteText.PointerPressed += (_, _) => { if (!_deleting) { _deleteErrors.Clear(); UpdateDeleteRow(); } };
         Status.Margin = new Thickness(16, 0);
-        _moveText.MaxWidth = 420; _moveStop = Ui.Button(null, Loc.T("dialog.cancel"), CancelMove); _moveStop.Height = 20; _moveStop.FontSize = 12; _moveStop.Padding = new Thickness(10, 0); _moveStop.CornerRadius = new CornerRadius(5);
+        _moveText.MaxWidth = 420; _moveStop = Ui.Button(null, Loc.T("dialog.cancel"), CancelMove); _moveStop.Height = 28; _moveStop.FontSize = 12; _moveStop.Padding = new Thickness(10, 0); _moveStop.CornerRadius = new CornerRadius(5);
         _moveRow = Ui.Row(8, _moveText, _moveStop); _moveRow.IsVisible = false;
         var right = Ui.Row(14, _moveRow, DeleteText, _scanBar, IndexStatus); right.Margin = new Thickness(0, 0, 16, 0);
         var b = new Border { Background = Ui.Res("Bg1"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(0, 1, 0, 0), Child = Ui.Grid("*,Auto", "*", (Status, 0, 0), (right, 1, 0)) };
@@ -194,7 +215,16 @@ public partial class MainWindow : Window
 
     void ShowPage(Control page, string section)
     {
+        bool leaving = !page.IsVisible;
         foreach (var p in _pages.Children) p.IsVisible = p == page;
+        if (_mapItem != null) _mapItem.IsEnabled = page == MapView;
+        // the words belong to the search page: another page starts with an empty box and without the keyboard in it
+        if (leaving && section != "search" && SearchBox != null)
+        {
+            if (!string.IsNullOrEmpty(SearchBox.Text)) SearchBox.Text = "";
+            if (SearchBox.IsFocused) FocusManager.Focus(null);
+        }
+        if (leaving && page == MapView) RefreshViewIfDirty();   // what changed while another page was shown
         _nav.IsVisible = section != null;
         if (section == null) { _launchTimer.Start(); return; }
         _launchTimer.Stop();
@@ -355,7 +385,7 @@ public partial class MainWindow : Window
                 foreach (var gone in _drives.Where(d => now.All(n => n.Root != d.Root)).ToList()) RemoveDrive(gone);
                 foreach (var n in now.Where(n => _drives.All(d => d.Root != n.Root)).ToList())
                 {
-                    if (_firstScan) { n.Indexed = false; n.SetState(Loc.T("main.drive.clicktoscan"), 0xFF5D6470); }
+                    if (_firstScan) { n.Indexed = false; n.SetState(Loc.T("main.drive.clicktoscan"), 0xFF7F8794); }
                     _drives.Add(n); _driveList.Children.Add(DriveTile(n));
                 }
             } while (_disksAgain);
@@ -389,11 +419,18 @@ public partial class MainWindow : Window
 
     async Task<string> ChooseFolder(string title)
     {
-        var r = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
-        return r.Count > 0 ? r[0].TryGetLocalPath() : null;
+        _choosingFolder = true;
+        try { var r = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title }); return r.Count > 0 ? r[0].TryGetLocalPath() : null; }
+        finally { _choosingFolder = false; }
     }
 
     // ---------- scanning ----------
+
+    /// <summary>"Macintosh HD" for the top folder of a disk (its path is only "/"), null for everything else.</summary>
+    string DiskName(Node n) => n is { Parent: null } ? _drives.FirstOrDefault(d => d.Node == n || d.Root == n.Name)?.Title : null;
+    /// <summary>A place as people know it: the disk's name or the full path.</summary>
+    string Shown(Node n) => n.IsSmall && n.Parent != null ? Shown(n.Parent) + "  ·  " + n.DisplayName : DiskName(n) ?? n.FullPath;
+    string Shown(string path) => _drives.FirstOrDefault(d => d.Root == path)?.Title ?? path;
 
     /// <summary>The disk a path is on: the longest matching root ("/Volumes/X" before "/").</summary>
     DriveCard DriveOf(string path) => _drives
@@ -477,7 +514,7 @@ public partial class MainWindow : Window
         d.SetState(Loc.P("main.drive.progress", fc, Fmt.Count(fc), Fmt.Size(by)), 0xFFB8AEFF);
         _scanBar.Value = pct;
         IndexStatus.Text = Loc.P("main.index.scanning", fc, d.Title, Fmt.Count(fc));
-        if (MapView.IsVisible && _viewRoot == null) ScanSummary.Text = Loc.P("main.scan.progress", fc, Fmt.Count(fc), Fmt.Size(by), pct * 100);
+        if (MapView.IsVisible && _viewRoot == null) { ScanSummary.Text = Loc.P("main.scan.progress", fc, Fmt.Count(fc), Fmt.Size(by), pct * 100); _readingBar.IsIndeterminate = false; _readingBar.Value = pct; }
     }
 
     void UpdateIndexStatus()
@@ -507,7 +544,8 @@ public partial class MainWindow : Window
 
     public Task Tell(string title, string text) => Ask(title, text, Loc.T("dialog.ok"), cancel: null);
 
-    public Task<bool> Ask(string title, string text, string ok, bool danger = false, string detail = null, string cancel = "")
+    /// <param name="noReturn">For what can't be undone: Return does nothing, the red button has to be clicked.</param>
+    public Task<bool> Ask(string title, string text, string ok, bool danger = false, string detail = null, string cancel = "", bool noReturn = false)
     {
         if (cancel == "") cancel = Loc.T("dialog.cancel");
         var done = new TaskCompletionSource<bool>();
@@ -517,12 +555,14 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(detail))
             body.Children.Add(Ui.Card(new ScrollViewer { MaxHeight = 200, Content = new SelectableTextBlock { Text = detail, FontSize = 12, Foreground = Ui.Res("TextDim"), TextWrapping = TextWrapping.Wrap } }, new Thickness(12, 10), 8, "Bg0"));
         var buttons = Ui.Row(8); buttons.HorizontalAlignment = HorizontalAlignment.Right; buttons.Margin = new Thickness(0, 10, 0, 0);
-        if (cancel != null) buttons.Children.Add(Ui.Button(null, cancel, () => Close(false)));
+        if (cancel != null) buttons.Children.Add(CancelButton(cancel, () => Close(false)));
         var okb = Ui.Button(null, ok, () => Close(true), danger ? "danger" : "accent"); okb.MinWidth = 96; buttons.Children.Add(okb);
         body.Children.Add(buttons);
-        layer = Overlay(body, 520, () => Close(false), () => Close(true));
+        layer = Overlay(body, 520, () => Close(false), noReturn ? null : () => Close(true));
         return done.Task;
     }
+
+    static Button CancelButton(string text, Action act) { var b = Ui.Button(null, text, act); b.MinWidth = 84; return b; }
 
     IInputElement _focusBefore;   // what had the keyboard before a card opened
 
@@ -553,5 +593,9 @@ public partial class MainWindow : Window
         return ov;
     }
 
-    bool OverlayOpen => Root.Children.Count > 3;
+#if LOCAL_TESTS
+    internal void CloseCardForTest() { if (OverlayOpen) Root.Children[^1].RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape }); }
+#endif
+
+    internal bool OverlayOpen => Root.Children.Count > 3;
 }

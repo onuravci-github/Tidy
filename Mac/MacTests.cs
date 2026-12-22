@@ -14,6 +14,8 @@ namespace Tidy;
 /// Self-tests of the Mac version (built only with -p:SelfTest=true, never into a release); they run on Windows (preview) and on a real Mac.
 ///   --enginetest=folder   scanner, search, safe delete, cleanup, duplicates… inside a sandbox folder
 ///   --shots=folder        opens every screen with demo files and saves pictures (needs TIDY_DEMO, TIDY_HOME, CREAPS_DATA_DIR)
+///   --windowtest=folder   Mac only, needs a desktop: window buttons, clicks and dragging in the title bar, menus and their keys (MacTests.Window.cs)
+///   --picturetest=folder  Mac, needs a desktop: previews and icons in the real app, and which of macOS's ways to them work (MacTests.Pictures.cs)
 /// </summary>
 static partial class MacTests
 {
@@ -24,8 +26,10 @@ static partial class MacTests
     {
         code = 0; string V(string k) => args.FirstOrDefault(a => a.StartsWith(k))?[k.Length..];
         if (V("--makedemo=") is string d) { MakeDemo(d); return true; }
-        if (V("--enginetest=") is string e) { try { Keys(); StartDrawing(); Task.Run(() => Engine(e)).GetAwaiter().GetResult(); Pictures(e); } catch (Exception x) { Check("no exception", false, x); } Console.WriteLine($"{_ok} passed, {_fail} failed"); code = _fail == 0 ? 0 : 1; return true; }
+        if (V("--enginetest=") is string e) { try { Part("keyboard", 60); Keys(); StartDrawing(); Part("files, cleanup, duplicates", 300); Task.Run(() => Engine(e)).GetAwaiter().GetResult(); Pictures(e); Part(null, 0); } catch (Exception x) { Check("no exception", false, x); } Console.WriteLine($"{_ok} passed, {_fail} failed"); code = _fail == 0 ? 0 : 1; return true; }
         if (V("--shots=") is string s) { try { Shots(s); } catch (Exception x) { Check("no exception", false, x); } Console.WriteLine($"{_ok} passed, {_fail} failed"); code = _fail == 0 ? 0 : 1; return true; }
+        if (V("--windowtest=") is string w) { code = WindowTest(w); return true; }
+        if (V("--picturetest=") is string p) { code = PictureTest(args, p); return true; }
         return false;
     }
 
@@ -132,11 +136,11 @@ static partial class MacTests
         {
             var pkg = Path.Combine(home, "Pictures", "Kitaplık.photoslibrary", "originals"); Put(Path.Combine(pkg, "a.jpg"), 2 << 20, 77); Put(Path.Combine(home, "Pictures", "b.jpg"), 2 << 20, 77); var d2 = await DuplicatesEngine.FindAsync(new[] { new Scanner().Scan(home, CancellationToken.None) }, opt, null, CancellationToken.None); Check("duplicates: Photos library is never looked into", d2.Groups.Count == 2, d2.Groups.Count);
             var r = await DuplicatesEngine.DeleteCheckedAsync(dup.Groups, opt, p => p.Where(x => { File.Delete(x); return true; }).ToList(), null, CancellationToken.None); Check("duplicates: checked again, then removed", r.Deleted.Count == 2 && File.Exists(pdf), string.Join(" | ", r.Refused.Select(x => x.reason)));
-            await MovesAndMounts(box); await Running(box); Mac(box);
+            Part("moves and other disks", 420); await MovesAndMounts(box); Part("an open app", 120); await Running(box); Part("this Mac and its whole disk", ScanSeconds + 240); Mac(box);
         }
         Check("leftovers: exact id only", MacAppsEngine.Leftovers(home, "com.spotify.client", "Spotify").All(x => x.path.Contains("com.spotify.client")) && MacAppsEngine.Leftovers(home, "com.apple.Safari", "Safari").Count == 0 && MacAppsEngine.Leftovers(home, "spotify", "x").Count == 0);
-        await DockTests.Run(Check, box);
-        NameTests.Run(Check, box);
+        Part("Dock", 300); await DockTests.Run(Check, box);
+        Part("names", 120); NameTests.Run(Check, box);
         var log = ChangeLog.All; ChangeLog.EnsureModules(); Check("history readable", log != null);
     }
 
@@ -254,7 +258,7 @@ static partial class MacTests
         var id2 = MacAppsEngine.BundleId("/System/Applications/Calculator.app").GetAwaiter().GetResult(); Check("app identifier", id2 == "com.apple.calculator", id2);
         var sw = System.Diagnostics.Stopwatch.StartNew(); var s = new Scanner(); Check("other volumes are left out", Scanner.SkipDir("/Volumes") && Scanner.SkipDir("/System/Volumes") && !Scanner.SkipDir("/Users"));
         // test machines can have slow disks with millions of files: after a minute the speed is reported instead of a failure
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(int.TryParse(Environment.GetEnvironmentVariable("TIDY_SCAN_SECONDS"), out var sec) ? sec : 60)); Node r;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(ScanSeconds)); Node r;
         try { r = s.Scan("/", limit.Token); }
         catch (OperationCanceledException) { Check("whole disk scan, stopped after a minute", s.FileCount > 0, $"{s.FileCount:N0} files, {s.DirCount:N0} folders, {Fmt.Size(s.Bytes)} in {sw.Elapsed.TotalSeconds:0} s: {s.FileCount / sw.Elapsed.TotalSeconds:N0} files per second, {s.Denied} not readable, last in {s.Current}"); return; }
         Check("whole disk scan", r.Files > 10000 && r.Size < disks[0].Total, $"{r.Files:N0} files, {Fmt.Size(r.Size)} of {Fmt.Size(disks[0].Used)} used, {sw.Elapsed.TotalSeconds:0.0} s, {s.Denied} not readable"); Check("other volumes not entered", Scanner.FindPath(r, "/Volumes")?.Children?.Length == 0 && Scanner.FindPath(r, "/System/Volumes")?.Children?.Length == 0);
@@ -263,7 +267,7 @@ static partial class MacTests
     // ---------- pictures ----------
 
     /// <summary>Avalonia without a screen. It belongs to the thread that touches it first, so the main thread does this before anything else runs.</summary>
-    static void StartDrawing() => AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+    static void StartDrawing() => AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).WithTidyFont().SetupWithoutStarting();
 
     /// <summary>Runs the app's real message loop (timers included) for a while, or until the condition holds.</summary>
     static void Pump(double seconds, Func<bool> until = null)
@@ -275,7 +279,8 @@ static partial class MacTests
 
     static void Shots(string dir)
     {
-        Directory.CreateDirectory(dir); StartDrawing(); MacDisks.Setup();
+        Directory.CreateDirectory(dir); StartDrawing(); MacDisks.Setup(); MainWindow.MacBar = true;   // the bar as on a Mac, also in pictures made on Windows
+        if (!OperatingSystem.IsMacOS()) { Thumbs.TestIcon = FakeIcon; AppEntry.ForTest = new[] { "Blender", "Çizim", "Google Chrome", "Rider", "Spotify", "Visual Studio Code", "Zoom" }.Select(n => new AppEntry { Name = n, Path = "/Applications/" + n + ".app", Kind = Loc.T("mac.app") }).ToList(); }
         var album = Path.Combine(Environment.GetEnvironmentVariable("TIDY_HOME"), "Pictures", "Tatil"); Directory.CreateDirectory(album);
         foreach (var (name, i) in "Tatil Kaş,Tatil Kapadokya,Tatil Bodrum gün batımı,Tatil Ayvalık,Tatil Olimpos sahili,Tatil Assos,Tatil Datça,Tatil Bozcaada,Tatil Fethiye,Tatil Amasra,Tatil Şirince".Split(',').Select((n, i) => (n, i))) File.WriteAllBytes(Path.Combine(album, name + ".png"), Photo(i % 3 == 1 ? 500 : 900, 640, 0xFF000000 | (uint)(0x4060A0 + i * 0x170B05)));
         var w = new MainWindow(new Settings { Width = 1360, Height = 860, Tray = false, TrayHintShown = true, QuickKey = "CtrlAltS" }); w.Show();
@@ -283,6 +288,7 @@ static partial class MacTests
 #pragma warning disable CS0618
             b?.Save(Path.Combine(dir, name + ".png"));
 #pragma warning restore CS0618
+            CheckSizes(name, of ?? w);
          }
         // live updates on a disk that keeps upper and lower case apart: two files stay two files, whatever order they are listed in
         var live = new DirNode { Name = Path.GetFullPath(dir), Flags = NodeFlags.Dir | NodeFlags.Root }; live.Children = new[] { new Node { Name = "Report.mov", Parent = live, Size = 4 << 20 }, new Node { Name = "report.mov", Parent = live, Size = 1 << 20 } };
@@ -295,6 +301,7 @@ static partial class MacTests
         w.SearchFor("rapor"); Pump(1); Shot("5-search"); w.SearchFor("istanbul"); Pump(1); Shot("6-search-preview");
         XcodeShots(w, n => Shot(n));
         foreach (var (k, i) in new[] { "Cleaner", "Startup", "Uninstall", "Duplicates", "Security", "History" }.Select((k, i) => (k, i))) { w.ShowCare(k); Pump(0.8); if (k == "Duplicates") { var p = w.GetVisualDescendants().OfType<DuplicatesPage>().First(); _ = p.Find(); Pump(3); p.Suggest(); } Shot($"7{(char)('a' + i)}-{k}"); }
+        HeaderTests(w, n => Shot(n));
         // removing apps: an old icon in the Dock, an open app, and the list of what it left
         MacDock.GoneForTest = new() { new(0, 0, "Rider", "/Applications/Rider.app", "com.jetbrains.rider"), new(0, 1, "Çizim", "/Applications/Çizim.app", "com.maker.cizim") }; w.ShowCare("Security"); Pump(0.3); w.ShowCare("Uninstall"); Pump(0.8); Shot("7g-dock"); MacDock.GoneForTest = null;
         _ = w.Ask(Loc.F("mac.apps.running.title", "Rider"), Loc.T("mac.apps.running.text") + "\n\n" + Loc.T("mac.apps.confirm.text"), Loc.T("mac.apps.quit"), true, "/Applications/Rider.app"); Shot("7h-quit"); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); Pump(0.3);
@@ -316,6 +323,7 @@ static partial class MacTests
             Click(); Keys_(Opt | Cmd, PhysicalKey.K, Key.K); Check("own shortcut works and is saved", !w.RecordingKey && Hotkey.On && App.QuickLabel == "⌥⌘K" && set.QuickKey == "own:Alt+Cmd+K" && Settings.Load().QuickKey == set.QuickKey, set.QuickKey); Shot("8e-shortcut-own");
             other = true; Click(); Keys_(Opt | Cmd, PhysicalKey.J, Key.J); Check("one that another app has is refused", w.RecordingKey && !Hotkey.On && set.QuickKey == "own:Alt+Cmd+K" && Said() == Loc.F("quick.own.no.taken", "⌥⌘J"), Said()); Shot("8f-shortcut-taken"); Click(); Check("the old one works again", Hotkey.On && App.QuickLabel == "⌥⌘K");
             Click(); Check("⌘Q while recording doesn't quit, the next one does", w.QuitWasRecorded() && !w.RecordingKey && Hotkey.On && !w.QuitWasRecorded());
+            Click(); RunMenu(w, 0, "close"); Check("⌘W from the menu while recording is only a try", w.IsVisible && w.RecordingKey && Said() == Loc.F("quick.own.no.apps", "⌘W"), Said()); Click();
             Click(); Keys_(Ctl | Opt, PhysicalKey.S, Key.S); Check("pressing a ready-made one chooses it", set.QuickKey == "CtrlAltS" && App.QuickLabel == "⌃⌥S");
             Click(); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); Pump(0.3); Check("the next Esc closes Settings", !record.IsEffectivelyVisible || Avalonia.Controls.TopLevel.GetTopLevel(record) == null); Hotkey.Pretend = null;
         }
@@ -336,7 +344,7 @@ static partial class MacTests
         Press(Key.Delete, RawInputModifiers.Shift); bool asked = Asked(); Press(Key.Escape); Check("delete asks, Esc keeps the file and gives the keyboard back", asked && !Asked() && File.Exists(place) && tree.IsKeyboardFocusWithin && At() == film);
         Press(Key.Up); Check("arrow keys go on from the same row", At()?.Name == "Doğum günü.mp4", At()?.Name); Press(Key.Down);
         File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(place), "Yeni.mov"), new byte[3 << 20]); w.NotifyChanged(new[] { place }); Pump(8, () => film.Parent.Children.Any(c => c.Name == "Yeni.mov")); Pump(4); Check("a live update shows the new file and leaves the keyboard", film.Parent.Children.Any(c => c.Name == "Yeni.mov") && tree.Items.OfType<TreeRow>().Any(r => r.Node.Name == "Yeni.mov") && tree.IsKeyboardFocusWithin && At()?.Name == film.Name, At()?.Name);
-        Press(Key.Delete, RawInputModifiers.Shift); Press(Key.Enter); Pump(1); Check("a confirmed delete removes it and selects the next row", !File.Exists(place) && At() is Node next && next != film && tree.IsKeyboardFocusWithin, At()?.Name);
+        Press(Key.Delete, RawInputModifiers.Shift); Press(Key.Enter); Check("Return doesn't delete for good, the question stays", Asked() && File.Exists(place)); Click(w, w.GetVisualDescendants().OfType<Button>().Last(b => b.Classes.Contains("danger") && b.IsEffectivelyVisible)); Pump(1.6); Check("a confirmed delete removes it and selects the next row", !File.Exists(place) && At() is Node next && next != film && tree.IsKeyboardFocusWithin, At()?.Name);
         NameTests.Live(Check, w, Path.GetDirectoryName(place), Pump);
         foreach (var k in Loc.Missing) Check("text exists: " + k, false);
     }

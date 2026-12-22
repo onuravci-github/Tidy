@@ -19,13 +19,13 @@ public partial class MainWindow
         var list = Ui.Col(10);
         foreach (var i in items)
         {
-            var words = Ui.Col(1, new TextBlock { Text = i.Path, FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("Text") }); words.VerticalAlignment = VerticalAlignment.Center;
-            if (i.Note != null) words.Children.Add(Ui.Text(i.Note, 11.5, "TextDim", wrap: true));
+            var words = Ui.Col(1, new TextBlock { Text = i.Path, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("Text") }); words.VerticalAlignment = VerticalAlignment.Center;
+            if (i.Note != null) words.Children.Add(Ui.Text(i.Note, 12, "TextDim", wrap: true));
             var c = new CheckBox { IsChecked = i.On, Content = words, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             c.IsCheckedChanged += (_, _) => okb.IsEnabled = Picked().Count > 0; boxes.Add((i, c)); list.Children.Add(c);
         }
         okb = Ui.Button(null, ok, () => Close(true), "danger"); okb.MinWidth = 96; okb.IsEnabled = Picked().Count > 0;
-        var buttons = Ui.Row(8, Ui.Button(null, cancel, () => Close(false)), okb); buttons.HorizontalAlignment = HorizontalAlignment.Right; buttons.Margin = new Thickness(0, 10, 0, 0);
+        var buttons = Ui.Row(8, CancelButton(cancel, () => Close(false)), okb); buttons.HorizontalAlignment = HorizontalAlignment.Right; buttons.Margin = new Thickness(0, 10, 0, 0);
         var body = Ui.Col(12, Ui.Text(title, 17, weight: FontWeight.SemiBold), new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextDim"), LineHeight = 20 },
             Ui.Card(new ScrollViewer { MaxHeight = 260, Content = list }, new Thickness(12, 10), 8, "Bg0"), buttons);
         layer = Overlay(body, 600, () => Close(false), () => Close(true));

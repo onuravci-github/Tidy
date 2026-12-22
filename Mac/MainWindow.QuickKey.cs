@@ -25,7 +25,7 @@ public partial class MainWindow
     Control QuickKeySettings()
     {
         var chips = new ContentControl { Focusable = false };
-        var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, LineHeight = 18 };
+        var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
         var record = new Button { Content = Ui.Row(8, Ui.Icon("\uE765", 15), text), HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left, MinWidth = 220 };
         record.Click += (_, _) => { if (RecordingKey) StopRecording(); else StartRecording(); };
         var note = Ui.Text("", 12, "TextDim", margin: new Thickness(0, 8, 0, 0), wrap: true);
@@ -98,6 +98,14 @@ public partial class MainWindow
     {
         if (!RecordingKey) return false;
         StopRecording(); SayRecording(Loc.F("quick.own.no.apps", KeyCombo.ModText(KeyMods.Meta) + "Q"));   // no longer recording, so the next one quits
+        return true;
+    }
+
+    /// <summary>The menus at the top get their keys before the window. While recording they must do nothing: true if it was only a try.</summary>
+    internal bool MenuKeyWasRecorded(string cap)
+    {
+        if (!RecordingKey) return false;
+        SayRecording(Loc.F(cap == "M" ? "quick.own.no.system" : "quick.own.no.apps", KeyCombo.ModText(KeyMods.Meta) + cap));
         return true;
     }
 

@@ -87,25 +87,44 @@ public static partial class MacNative
     }
 
     /// <summary>
-    /// What Quick Look draws for a file: a photo, a film frame, the first page… Null when it has only an icon. macOS works in another
-    /// process and answers when it is ready. With <paramref name="icon"/> it gives the file's icon instead.
+    /// What Quick Look draws for a file: a film frame, the first page… Null when it has only an icon. macOS works in another process and
+    /// answers when it is ready, or never: after a few questions without an answer Quick Look is left alone for some minutes.
+    /// With <paramref name="icon"/> it gives the file's icon instead.
     /// </summary>
     public static async Task<Bitmap> QuickLookPicture(string path, int px, bool icon = false)
     {
-        if (!Mac || !Img.Load("QuickLookThumbnailing")) return null;
-        IntPtr request = IntPtr.Zero, answer = IntPtr.Zero;
-        try
+        if (!Mac) return null;
+        if (Volatile.Read(ref _lookMisses) >= LookTries)
         {
-            var done = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
-            request = StartQuickLook(path, px, icon, done);
-            if (request == IntPtr.Zero) return null;
-            if (await Task.WhenAny(done.Task, Task.Delay(12_000)).ConfigureAwait(false) != done.Task && done.TrySetResult(IntPtr.Zero)) { StopQuickLook(request); return null; }
-            answer = await done.Task.ConfigureAwait(false);
-            return FromAnswer(answer, px);
+            // one question after the pause; the others still get no picture until it is answered
+            long since = Interlocked.Read(ref _lookMissed);
+            if (Environment.TickCount64 - since < LookPause || Interlocked.CompareExchange(ref _lookMissed, Environment.TickCount64, since) != since) return null;
         }
-        catch (Exception e) { App.LogError(e); return null; }
-        finally { if (answer != IntPtr.Zero) Sys.objc_release(answer); if (request != IntPtr.Zero) Sys.objc_release(request); }
+        // the calls themselves run on a thread of their own, because the first one has to reach the service
+        var done = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = await Looks.Ask(() => Img.Load("QuickLookThumbnailing") ? StartQuickLook(path, px, icon, done) : IntPtr.Zero, IntPtr.Zero, 5000).ConfigureAwait(false);
+        if (request == IntPtr.Zero) { done.TrySetResult(IntPtr.Zero); return null; }
+        if (await Task.WhenAny(done.Task, Task.Delay(LookLimit)).ConfigureAwait(false) != done.Task && done.TrySetResult(IntPtr.Zero))
+        {
+            Interlocked.Exchange(ref _lookMissed, Environment.TickCount64); Interlocked.Increment(ref _lookMisses);
+            _ = Looks.Ask(() => { StopQuickLook(request); Sys.objc_release(request); return true; }, false, 5000);
+            return null;
+        }
+        Volatile.Write(ref _lookMisses, 0);
+        var answer = await done.Task.ConfigureAwait(false);
+        return await Looks.Ask(() =>
+        {
+            try { return FromAnswer(answer, px); }
+            finally { if (answer != IntPtr.Zero) Sys.objc_release(answer); Sys.objc_release(request); }
+        }, null, 5000).ConfigureAwait(false);
     }
+
+    const int LookLimit = 12_000, LookTries = 3, LookPause = 5 * 60_000;
+    static readonly Worker Looks = new("Quick Look", 5000);
+    static int _lookMisses; static long _lookMissed;   // questions in a row without an answer, and when the last one was
+
+    /// <summary>False while Quick Look is left alone.</summary>
+    public static bool QuickLookAnswers => Volatile.Read(ref _lookMisses) < LookTries && Looks.Healthy;
 
     /// <summary>Returns the request, which belongs to the caller.</summary>
     static unsafe IntPtr StartQuickLook(string path, int px, bool icon, TaskCompletionSource<IntPtr> done)

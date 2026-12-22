@@ -7,18 +7,29 @@ using Avalonia.Media;
 
 namespace Tidy;
 
+/// <summary>Line height for a font size, for every text of the app (App.axaml): the font's own line is so tight that dots are cut off.</summary>
+public sealed class LineRoom : Avalonia.Data.Converters.IValueConverter
+{
+    public static readonly LineRoom I = new();
+    public object Convert(object v, Type t, object p, System.Globalization.CultureInfo c) => v is double size ? Math.Round(size * 1.38) : double.NaN;
+    public object ConvertBack(object v, Type t, object p, System.Globalization.CultureInfo c) => throw new NotSupportedException();
+}
+
 /// <summary>Small building blocks for the Mac screens.</summary>
 public static class Ui
 {
     public static IBrush Res(string key) => Application.Current.TryGetResource(key, null, out var v) && v is IBrush b ? b : Brushes.White;
 
-    public static TextBlock Text(string text, double size = 13, string color = "Text", FontWeight weight = default, Thickness margin = default, bool wrap = false) => new()
+    public static TextBlock Text(string text, double size = 13, string color = "Text", FontWeight weight = default, Thickness margin = default, bool wrap = false)
     {
-        Text = text, FontSize = size, Foreground = Res(color), FontWeight = weight == default ? FontWeight.Normal : weight, Margin = margin,
-        TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-        // the Mac font's own line is so tight that the dots of Ö, Ü and İ are cut off
-        LineHeight = Math.Round(size * 1.38),
-    };
+        var t = new TextBlock
+        {
+            Text = text, FontSize = size, FontWeight = weight == default ? FontWeight.Normal : weight, Margin = margin,
+            TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (color == "TextFaint") t.Classes.Add("faint"); else t.Foreground = Res(color);   // a class, so it can get lighter in a selected row
+        return t;
+    }
 
     public static GlyphIcon Icon(string glyph, double size = 15, string color = null) => new()
     { Glyph = glyph, Size = size, Brush = color == null ? null : Res(color), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
@@ -36,16 +47,38 @@ public static class Ui
     }
 
     /// <summary>A label that takes its colour from the button around it.</summary>
-    static TextBlock Plain(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center, LineHeight = 18 };
+    static TextBlock Plain(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center };
 
-    /// <summary>kind: "", "accent", "danger", "ghost", "icon".</summary>
+    /// <summary>kind: "", "accent", "danger", "ghost", "icon", "nav" (the way back).</summary>
     public static Button Button(string glyph, string text, Action click, string kind = "", string tip = null, string glyphColor = null)
     {
         var b = new Button();
         if (kind.Length > 0) b.Classes.Add(kind);
-        b.Content = text == null ? Icon(glyph, 16, glyphColor) : glyph == null ? Plain(text) : Row(8, Icon(glyph, 14, glyphColor), Plain(text));
+        b.Content = text == null ? Icon(glyph, 16, glyphColor) : glyph == null ? Plain(text) : Row(8, Icon(glyph, kind == "nav" ? 16 : 14, glyphColor), Plain(text));
         if (tip != null) ToolTip.SetTip(b, tip);
         if (click != null) b.Click += (_, _) => click();
+        return b;
+    }
+
+    /// <summary>Groups side by side; one that doesn't fit goes to the next line as a whole, with its label.</summary>
+    public static WrapPanel Groups(params Control[] groups)
+    {
+        var w = new WrapPanel { LineSpacing = 8 };
+        foreach (var g in groups) { g.Margin = new Thickness(0, 0, 14, 0); w.Children.Add(g); }
+        return w;
+    }
+
+    /// <summary>A search field: magnifier, the box (class "plain") and what stands at its right end.</summary>
+    public static Border Field(TextBox box, double height, double iconSize, Control end = null)
+    {
+        var b = new Border
+        {
+            Height = height, CornerRadius = new CornerRadius(7), VerticalAlignment = VerticalAlignment.Center, Background = Res("Bg2"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1), Cursor = new Cursor(StandardCursorType.Ibeam),
+            Child = Grid("Auto,*,Auto", "*", (Icon(glyph: "\uE721", iconSize, "TextDim"), 0, 0), (box, 1, 0), (end ?? new Panel(), 2, 0)),
+        };
+        ((Grid)b.Child).Children[0].Margin = new Thickness(10, 0, 8, 0);
+        box.GotFocus += (_, _) => b.BorderBrush = Res("Accent"); box.LostFocus += (_, _) => b.BorderBrush = Res("Line");
+        b.PointerPressed += (_, e) => { if (e.Handled) return; box.Focus(); e.Handled = true; };   // also beside the text
         return b;
     }
 

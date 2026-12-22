@@ -1,5 +1,6 @@
 using System.IO;
 using Avalonia;
+using Avalonia.Media;
 using Avalonia.Threading;
 
 namespace Tidy;
@@ -17,7 +18,10 @@ static class Program
         return Build().StartWithClassicDesktopLifetime(args);
     }
 
-    public static AppBuilder Build() => AppBuilder.Configure<App>().UsePlatformDetect();
+    public static AppBuilder Build() => AppBuilder.Configure<App>().UsePlatformDetect().WithTidyFont();
+
+    /// <summary>Inter everywhere, also in the pictures of the self-tests, so they show what a Mac shows. Without it Avalonia takes Helvetica.</summary>
+    public static AppBuilder WithTidyFont(this AppBuilder b) => b.WithInterFont().With(new FontManagerOptions { DefaultFamilyName = "fonts:Inter#Inter" });
 }
 
 /// <summary>

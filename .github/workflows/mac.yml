@@ -23,7 +23,7 @@ jobs:
       # a real window on the desktop: the system's window buttons, clicks and dragging in the bar, menus and their keys (writes the clipboard of this machine)
       - name: Window test
         if: always()
-        timeout-minutes: 4
+        timeout-minutes: 6
         run: |
           export TIDY_DEMO=$RUNNER_TEMP/demo-w TIDY_HOME=$RUNNER_TEMP/demo-w/Users/deniz CREAPS_LANG=tr CREAPS_DATA_DIR=$RUNNER_TEMP/d3
           mkdir -p $RUNNER_TEMP/shots/window; ./test-app/Tidy --makedemo=$TIDY_DEMO && ./test-app/Tidy --windowtest=$RUNNER_TEMP/shots/window 2>&1 | tee $RUNNER_TEMP/shots/window/window.txt; exit ${PIPESTATUS[0]}

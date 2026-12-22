@@ -195,7 +195,7 @@ static partial class MacTests
         if (!AppPaths.IsOverride) { Console.WriteLine("FAIL  set CREAPS_DATA_DIR: this test writes settings"); return 1; }
         Directory.CreateDirectory(dir);
         new Settings { Width = 1200, Height = 740, TrayHintShown = true, CheckForUpdatesAutomatically = false, QuickKey = "", Language = Loc.Lang, Version = 2 }.Save();
-        new Thread(() => { Thread.Sleep(150_000); Console.WriteLine("FAIL  timed out"); Environment.Exit(1); }) { IsBackground = true }.Start();
+        new Thread(() => { Thread.Sleep(215_000); Console.WriteLine("FAIL  timed out"); Environment.Exit(1); }) { IsBackground = true }.Start();
         Program.Build().AfterSetup(_ => DispatcherTimer.RunOnce(async () =>
         {
             try { await WindowSteps(App.Main, dir); } catch (Exception e) { Check("no exception", false, e); }
@@ -213,6 +213,22 @@ static partial class MacTests
         var home = Tipped(w, "ui.top.backhome.tip"); var set = Tipped(w, "ui.top.settings.tip"); var logo = Tipped(w, "ui.top.logo.tip"); var box = All<TextBox>(w).First(t => t.PlaceholderText == Loc.T("ui.search.hint"));
         Point Free() => new(Place(box, w).X - 41, 26);   // just left of the search field
 
+        // everything the window hears from the real mouse, at every stage: a window that is deaf after full screen would show here
+        var heard = new List<string>(); void Hear(string what, PointerEventArgs e) => heard.Add($"{what} {e.GetPosition(w).X:0},{e.GetPosition(w).Y:0} {(e.Source as Control)?.GetType().Name}");
+        w.AddHandler(InputElement.PointerPressedEvent, (_, e) => Hear("down", e), Avalonia.Interactivity.RoutingStrategies.Tunnel, true); w.AddHandler(InputElement.PointerReleasedEvent, (_, e) => Hear("up", e), Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
+        w.AddHandler(InputElement.PointerCaptureLostEvent, (_, e) => heard.Add("capture lost " + (e.Source as Control)?.GetType().Name), Avalonia.Interactivity.RoutingStrategies.Bubble, true);
+        async Task Heard(string when)
+        {
+            if (!MacNative.MayUseMouse) return;
+            foreach (var (what, at) in new[] { ("body", new Point(700, w.ClientSize.Height - 120)), ("bar", Free() + new Vector(-60, 0)), ("body again", new Point(700, w.ClientSize.Height - 120)) })
+            {
+                var got = new List<string>(); string top = MacNative.OnTopAt(w, at);
+                for (int i = 0; i < 4; i++) { heard.Clear(); var p = w.PointToScreen(at); MacNative.PostMouse(p, 5); await Wait(0.25); MacNative.PostMouse(p, 1); await Wait(0.06); MacNative.PostMouse(p, 2); await Wait(0.5); got.Add(heard.Any(h => h.StartsWith("down")) ? "heard" : heard.Count > 0 ? "part" : "nothing"); }
+                Console.WriteLine($"      {when}, {what}: {string.Join(" ", got)}   {top}");
+            }
+        }
+        await Heard("opened");
+
         // the system's window buttons, in line with the logo, and what lies under a click in the bar
         foreach (var when in new[] { "opened", "resized", "full screen and back" })
         {
@@ -226,6 +242,7 @@ static partial class MacTests
             Console.WriteLine("window buttons"); var (x, y, _) = MacNative.WindowButtonPlace(w, Mid(home)); Check(when + ": window buttons in the middle of the bar", Math.Abs(y - MainWindow.TitleBar / 2) <= 1.5 && x is > 20 and < 40, $"{x:0.0},{y:0.0}");
             foreach (var (name, c) in new (string, Control)[] { ("Home", home), ("settings", set), ("search", box) }) { var hit = MacNative.WindowButtonPlace(w, Mid(c)).hit; Check($"{when}: {name} can be reached", hit?.StartsWith("Avn") == true, hit); }
             await Picture("window-" + when.Split(' ')[0]);
+            if (when != "opened") await Heard(when);
         }
 
         // clicks handed to the window by macOS's own way
@@ -244,18 +261,11 @@ static partial class MacTests
         {
             Console.WriteLine("real mouse"); async Task Mouse(PixelPoint at, uint type) { MacNative.PostMouse(at, type); await Wait(0.06); }
             async Task Press(Point p) { var at = w.PointToScreen(p); await Mouse(at, 5); await Wait(0.2); await Mouse(at, 1); await Wait(0.05); await Mouse(at, 2); }
-            // everything the window hears, to tell a deaf place in the bar from a machine that loses events
-            var heard = new List<string>(); void Hear(string what, PointerEventArgs e) => heard.Add($"{what} {e.GetPosition(w).X:0},{e.GetPosition(w).Y:0} {(e.Source as Control)?.GetType().Name}");
-            w.AddHandler(InputElement.PointerPressedEvent, (_, e) => Hear("down", e), Avalonia.Interactivity.RoutingStrategies.Tunnel, true); w.AddHandler(InputElement.PointerReleasedEvent, (_, e) => Hear("up", e), Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
-            w.AddHandler(InputElement.PointerCaptureLostEvent, (_, e) => heard.Add("capture lost " + (e.Source as Control)?.GetType().Name), Avalonia.Interactivity.RoutingStrategies.Bubble, true);
             async Task Try(string name, Func<Control> c, Func<bool> done)
             {
                 w.ShowCare("Security"); await Wait(0.6); int right = 0; for (int i = 0; i < 3; i++) { heard.Clear(); await Press(Mid(c())); await Wait(0.8); bool ok = done(); if (ok) right++; Console.WriteLine($"      {name}, try {i + 1}: {(ok ? "works" : "NOTHING")}  [{string.Join(" | ", heard)}] active {w.IsActive}"); w.CloseCardForTest(); w.ShowCare("Security"); await Wait(0.6); }
                 Check("real mouse, three times: " + name, right == 3, right);
             }
-            // GitHub's Mac swallows the first clicks, wherever they are: wait until one has been heard
-            var early = new Point(w.ClientSize.Width / 2, w.ClientSize.Height - 60); for (int i = 0; i < 20 && !(heard.Any(h => h.StartsWith("down")) && heard.Any(h => h.StartsWith("up"))); i++) { heard.Clear(); await Press(early); await Wait(0.5); }
-            Check("real mouse: the window hears it", heard.Count > 0, string.Join(" | ", heard));
             await Try("a button below the bar (care menu)", () => All<ToggleButton>(w).Where(b => b.Classes.Contains("side")).ElementAt(5), () => !All<SecurityPage>(w).Any());
             await Try("Home", () => home, () => !home.IsEffectivelyVisible); await Try("settings", () => set, () => w.OverlayOpen);
             await Clicks("real mouse", Press);

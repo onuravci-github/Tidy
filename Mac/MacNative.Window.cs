@@ -78,6 +78,14 @@ public static unsafe partial class MacNative
             Sys.Give(app, Sel("sendEvent:"), KeyEvent(objc_getClass("NSEvent"), Sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"), type, 0, 0, (1u << 20) | (arrow ? (1u << 21) | (1u << 23) : 0), Environment.TickCount64 / 1000.0, Send(w, Sel("windowNumber")), IntPtr.Zero, Str(chars), Str(chars), 0, code));
     }
 
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")] static extern nint WindowAt(IntPtr o, IntPtr sel, double x, double y, nint below);
+    /// <summary>Which window macOS has on top at a point of ours, of any app: "ours", or another number. And who is active.</summary>
+    internal static string OnTopAt(Window window, Point at)
+    {
+        var w = NSWindow(window); var f = Bar.Rect(w); var number = Bar.Get(w, Sel("windowNumber"), 0); var top = WindowAt(objc_getClass("NSWindow"), Sel("windowNumberAtPoint:belowWindowWithWindowNumber:"), f.X + at.X, f.Y + f.H - at.Y, 0);
+        var app = Send(objc_getClass("NSApplication"), Sel("sharedApplication")); return $"on top: {(top == number ? "ours" : "window " + top + ", ours is " + number)}, app active {Sys.Is(app, Sel("isActive"), IntPtr.Zero) != 0}, key {Send(app, Sel("keyWindow")) == w}, takes no clicks {Sys.Is(w, Sel("ignoresMouseEvents"), IntPtr.Zero) != 0}";
+    }
+
     /// <summary>May this process move the real mouse (Accessibility)? Asking shows no question.</summary>
     internal static bool MayUseMouse => Mac && CGPreflightPostEventAccess() != 0;
     /// <summary>The real mouse, in points of the screen. 5 move, 1 press, 6 drag, 2 release.</summary>

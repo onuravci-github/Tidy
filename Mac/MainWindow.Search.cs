@@ -25,6 +25,7 @@ public partial class MainWindow
     StackPanel _empty; readonly StackPanel _apps = Ui.Row(6), _recent = Ui.Row(6);
     List<AppEntry> _allApps = new();
     int _searchSeq;
+    string _hitsFor; (string text, bool reveal)? _openWhenFound;   // the words the shown results belong to; Return pressed before they arrived
     // preview
     Border _preview; Image _prevImage; GlyphIcon _prevIcon; TextBlock _prevName, _prevFolder, _prevMeta; HitRow _prevRow;
 
@@ -57,7 +58,7 @@ public partial class MainWindow
         _resultTitle = Ui.Text("", 15, weight: FontWeight.SemiBold); _resultInfo = Ui.Text("", 13, "TextDim");
         var head = Ui.Grid("*,Auto", "Auto", (Ui.Row(14, _resultTitle, _resultInfo, _recent, _apps), 0, 0), (Ui.Row(0, new[] { Label("ui.sort.label") }.Concat(sorts).ToArray()), 1, 0)); head.Margin = new Thickness(0, 14, 0, 8);
 
-        HitList = new ListBox { SelectionMode = SelectionMode.Multiple, ItemTemplate = new FuncDataTemplate<HitRow>((_, _) => HitRowView(), true) };
+        HitList = new ListBox { Focusable = true, SelectionMode = SelectionMode.Multiple, ItemTemplate = new FuncDataTemplate<HitRow>((_, _) => HitRowView(), true) };
         HitList.DoubleTapped += (_, e) => { if ((e.Source as StyledElement)?.DataContext is HitRow h) OpenHit(h.Node, false); };
         HitList.AddHandler(KeyDownEvent, HitList_KeyDown, RoutingStrategies.Tunnel);
         HitList.SelectionChanged += (_, _) => { if (HitList.SelectedItem is HitRow h) ShowNodeStatus(h.Node); UpdatePreview(); };
@@ -114,11 +115,18 @@ public partial class MainWindow
     {
         if (e.Key == Key.Escape) { if (!string.IsNullOrEmpty(SearchBox.Text)) SearchBox.Text = ""; else ShowLaunch(); e.Handled = true; }
         else if (e.Key == Key.Down && HitList.ItemCount > 0) { HitList.SelectedIndex = Math.Min(1, HitList.ItemCount - 1); HitList.ContainerFromIndex(HitList.SelectedIndex)?.Focus(); e.Handled = true; }
-        else if (e.Key == Key.Enter && SearchView.IsVisible && (HitList.SelectedItem ?? HitList.Items.FirstOrDefault()) is HitRow h) { OpenHit(h.Node, Ui.Cmd(e.KeyModifiers)); e.Handled = true; }
+        else if (e.Key == Key.Enter && SearchView.IsVisible)
+        {
+            var text = SearchBox.Text ?? ""; e.Handled = true;
+            // typed faster than the search: the list still shows the results of the words before
+            if (text != _hitsFor) { _openWhenFound = (text, Ui.Cmd(e.KeyModifiers)); _searchTimer.Stop(); RunSearch(); }
+            else if ((HitList.SelectedItem ?? HitList.Items.FirstOrDefault()) is HitRow h) OpenHit(h.Node, Ui.Cmd(e.KeyModifiers));
+        }
     }
 
     void HitList_KeyDown(object s, KeyEventArgs e)
     {
+        BackToRow(HitList, e);
         var nodes = Selected(HitList);
         if (e.Key == Key.Enter && nodes.Count > 0) { OpenHit(nodes[0], Ui.Cmd(e.KeyModifiers)); e.Handled = true; }
         else if (e.Key == Key.Up && HitList.SelectedIndex <= 0 || e.Key == Key.Escape) { SearchBox.Focus(); e.Handled = true; }
@@ -167,7 +175,7 @@ public partial class MainWindow
         if (!blank && !q.HasFilter)
             foreach (var a in MatchApps(text, 4)) { var b = Ui.Button("\uE71D", a.Name, () => Files.Open(a.Path)); b.Height = 26; b.FontSize = 12; _apps.Children.Add(b); }
 
-        if (!_indexReady) { HitList.ItemsSource = null; _resultTitle.Text = Loc.T(blank ? "main.search.recentchanged" : "main.search.results"); _resultInfo.Text = ""; ShowEmpty("main.search.notready.title", "main.search.notready.text"); return; }
+        if (!_indexReady) { HitList.ItemsSource = null; _hitsFor = null; _openWhenFound = null; _resultTitle.Text = Loc.T(blank ? "main.search.recentchanged" : "main.search.results"); _resultInfo.Text = ""; ShowEmpty("main.search.notready.title", "main.search.notready.text"); return; }
         int seq = ++_searchSeq; var idx = _index; var sw = Stopwatch.StartNew();
         var (hits, total, fuzzy, similar) = await Task.Run(() => { var r = idx.Query(q, 500, out int t, out bool f, out int sim); return (r, t, f, sim); });
         if (seq != _searchSeq) return;
@@ -177,13 +185,22 @@ public partial class MainWindow
             "name" => hits.OrderBy(h => h.Fuzzy).ThenBy(h => h.Node.Name, StringComparer.CurrentCultureIgnoreCase), _ => hits,
         };
         var rows = ordered.Select(h => HitRow.From(h.Node, h.Score, h.MatchPos, h.MatchLen)).ToList();
-        HitList.ItemsSource = rows;
-        if (rows.Count > 0) { HitList.SelectedIndex = 0; HitList.ScrollIntoView(0); }
+        // the user is in the list (a file was deleted, another sorting…): stay on the same file, or on the one that took its place
+        bool had = HitList.IsKeyboardFocusWithin; int at = HitList.SelectedIndex, pick = 0;
+        if (had && HitList.SelectedItem is HitRow { Node: var cur })
+        {
+            pick = rows.FindIndex(r => r.Node == cur);
+            if (pick < 0) pick = text == _hitsFor && (cur.Flags & NodeFlags.Gone) != 0 ? Math.Min(at, rows.Count - 1) : 0;
+        }
+        if (had) HitList.Focus();
+        HitList.ItemsSource = rows; _hitsFor = text;
+        if (rows.Count > 0) { HitList.SelectedIndex = pick; HitList.ScrollIntoView(pick); if (had) FocusRowOf(HitList, () => null, scroll: true); }
         _resultTitle.Text = Loc.T(blank ? (q.HasFilter ? "main.search.filtered" : "main.search.recentchanged") : "main.search.results");
         string info = Loc.P("main.search.info", total, Fmt.Count(total), sw.ElapsedMilliseconds);
         if (total > rows.Count) info += " · " + Loc.F("main.search.top", rows.Count);
         if (fuzzy) info += " · " + Loc.T("main.search.fuzzy"); else if (similar > 0) info += " · " + Loc.P("main.search.similar", similar, similar);
         _resultInfo.Text = info;
+        if (_openWhenFound is { } w) { _openWhenFound = null; if (rows.Count > 0 && w.text == text && SearchBox.Text == text && SearchView.IsVisible) OpenHit(rows[0].Node, w.reveal); }
         if (rows.Count == 0) ShowEmpty(_apps.Children.Count > 0 ? "main.search.nofiles" : "main.search.none", _apps.Children.Count > 0 ? "main.search.none.apps" : q.HasFilter ? "main.search.none.filtered" : "main.search.none.text"); else _empty.IsVisible = false;
         UpdatePreview();
     }

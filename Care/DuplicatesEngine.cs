@@ -224,21 +224,34 @@ public static partial class DuplicatesEngine
     {
         "package.json", "cargo.toml", "go.mod", "pyproject.toml", "setup.py", "pom.xml", "build.gradle", "cmakelists.txt",
         "makefile", "project.godot", "composer.json", "gemfile",
+#if MAC
+        "package.swift", "podfile", "project.pbxproj",
+#endif
     };
     static readonly HashSet<string> MarkerExts = new(StringComparer.OrdinalIgnoreCase)
     {
         ".exe", ".dll", ".sln", ".csproj", ".vcxproj", ".fsproj", ".vbproj", ".uproject", ".code-workspace",
     };
     static readonly HashSet<string> MarkerDirs = new(StringComparer.OrdinalIgnoreCase) { ".git", ".svn", ".hg", "node_modules", ".vs", ".idea" };
+#if MAC
+    /// <summary>An Xcode project is a folder with one of these inside.</summary>
+    static readonly HashSet<string> MarkerDirExts = new(StringComparer.OrdinalIgnoreCase) { ".xcodeproj", ".xcworkspace", ".playground", ".xcassets" };
+#endif
 
     static readonly char Sep = System.IO.Path.DirectorySeparatorChar;
 
 #if MAC
-    /// <summary>macOS packages look like one file in Finder but are folders (apps, photo libraries, projects): never looked into.</summary>
+    /// <summary>
+    /// macOS packages look like one file in Finder but are folders (apps, photo libraries, projects): never looked into. macOS itself
+    /// is asked as well (see PlaceCheck), but it only knows the packages of apps installed on this Mac, hence the list.
+    /// </summary>
     static readonly string[] PackageExts =
     {
         ".app", ".bundle", ".framework", ".plugin", ".kext", ".photoslibrary", ".photolibrary", ".musiclibrary", ".tvlibrary", ".imovielibrary",
         ".fcpbundle", ".logicx", ".band", ".xcodeproj", ".xcworkspace", ".sparsebundle", ".backupbundle", ".lrdata", ".lrlibrary", ".rtfd", ".pages", ".numbers", ".key",
+        ".dtbase2", ".dtsparse", ".scriv", ".aplibrary", ".migratedphotolibrary", ".theater", ".imovieproject", ".cocatalog", ".lrcat-data", ".graffle", ".ofocus", ".oo3", ".textbundle",
+        ".xcassets", ".xcarchive", ".xcframework", ".xcdatamodeld", ".playground", ".swiftpm", ".docset", ".dsym", ".appex", ".xpc", ".prefpane", ".saver", ".component", ".vst", ".vst3",
+        ".pkg", ".mpkg", ".vmwarevm", ".pvm", ".utm", ".sparseimage",
     };
 #endif
 
@@ -394,6 +407,9 @@ public static partial class DuplicatesEngine
 
         static bool IsMarked(string dir)
         {
+#if MAC
+            if (MacNative.IsPackage(dir)) return true;   // a database, library or project of some app: its files belong together
+#endif
             var list = Scanner.ListDir(dir);
             if (list == null) return false;
             bool assets = false, settings = false;
@@ -402,6 +418,9 @@ public static partial class DuplicatesEngine
                 if (e.Dir)
                 {
                     if (MarkerDirs.Contains(e.Name)) return true;
+#if MAC
+                    if (MarkerDirExts.Contains(System.IO.Path.GetExtension(e.Name))) return true;
+#endif
                     if (e.Name.Equals("Assets", StringComparison.OrdinalIgnoreCase)) assets = true;
                     else if (e.Name.Equals("ProjectSettings", StringComparison.OrdinalIgnoreCase)) settings = true;   // Unity project
                     continue;

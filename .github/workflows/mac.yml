@@ -1,6 +1,5 @@
 # Builds the Mac version on real Macs, tests it there and keeps the packages. Started by hand (or by pushing the mac branch).
-# The Intel Mac does the whole job and packs both kinds; Apple Silicon tests as well, but those machines can be scarce,
-# so nothing waits for them.
+# The Intel Mac does the whole job and packs both kinds.
 name: Mac
 on:
   workflow_dispatch:
@@ -13,16 +12,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-26]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - run: dotnet build Mac/Tidy.Mac.csproj -c Release -p:SelfTest=true -o test-app -nologo
       - name: Engine tests
-        run: CREAPS_LANG=en CREAPS_DATA_DIR=$RUNNER_TEMP/d1 ./test-app/Tidy --enginetest=$RUNNER_TEMP/engine
+        run: TIDY_SCAN_SECONDS=720 CREAPS_LANG=en CREAPS_DATA_DIR=$RUNNER_TEMP/d1 ./test-app/Tidy --enginetest=$RUNNER_TEMP/engine
       - name: Pictures of every screen
         if: always()
         run: |

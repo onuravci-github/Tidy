@@ -60,7 +60,6 @@ public sealed class CareView : UserControl
     }
     internal static Control Line() => new Border { Height = 1, Background = Ui.Res("Line"), Margin = new Thickness(12, 0) };
     internal static readonly string Home = Environment.GetEnvironmentVariable("TIDY_HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    internal static bool Running(string name) { try { var p = System.Diagnostics.Process.GetProcessesByName(name); foreach (var x in p) x.Dispose(); return p.Length > 0; } catch { return true; } }
 }
 
 sealed class CleanerPage : UserControl
@@ -81,7 +80,7 @@ sealed class CleanerPage : UserControl
     {
         if (_busy) return; _busy = true; Buttons(); _sum.Text = Loc.T("mac.clean.measuring");
         var keep = _rows.ToDictionary(r => r.g.Key, r => r.c.IsChecked == true);
-        var groups = await Task.Run(() => { var l = MacCleanerEngine.Build(CareView.Home, CareView.Running); foreach (var g in l) MacCleanerEngine.Measure(g, CancellationToken.None); return l; });
+        var groups = await Task.Run(() => { var l = MacCleanerEngine.Build(CareView.Home, MacPrograms.IsRunning, MacPrograms.Installed()); foreach (var g in l) MacCleanerEngine.Measure(g, CancellationToken.None); return l; });
         _rows.Clear(); _list.Children.Clear();
         foreach (var g in groups)
         {
@@ -89,10 +88,20 @@ sealed class CleanerPage : UserControl
             c.IsCheckedChanged += (_, _) => Sum(); _rows.Add((g, c));
             var mid = Ui.Col(3, Ui.Text(g.Name, 14, weight: FontWeight.SemiBold), Ui.Text(g.Explain, 12, "TextDim", wrap: true)); mid.Margin = new Thickness(12, 0);
             if (g.Open.Count > 0) mid.Children.Add(Ui.Text(Loc.P("cleaner.eng.note.blocked", g.Open.Count, string.Join(", ", g.Open)), 12, "Io", wrap: true));
+            if (TrashNote(g) is string note) mid.Children.Add(Ui.Text(note, 12, "Io", wrap: true));
             var size = Ui.Col(2, Ui.Text(g.Files > 0 ? Fmt.Size(g.Bytes) : "—", 14, weight: FontWeight.SemiBold), Ui.Text(g.Files > 0 ? Loc.P("cleaner.eng.files", g.Files, Fmt.Count(g.Files)) : Loc.T("mac.clean.nothing"), 11.5, "TextFaint")); size.VerticalAlignment = VerticalAlignment.Center; foreach (var t in size.Children) t.HorizontalAlignment = HorizontalAlignment.Right;
             var row = Ui.Grid("Auto,Auto,*,Auto", "Auto", (c, 0, 0), (Ui.Icon(g.Glyph, 20, "AccentHover"), 1, 0), (mid, 2, 0), (size, 3, 0)); row.Margin = new Thickness(12, 12); _list.Children.Add(row); _list.Children.Add(CareView.Line());
         }
         _busy = false; Sum();
+    }
+
+    /// <summary>Finder empties the Trash of every connected disk at once, so they are named before that happens.</summary>
+    static string TrashNote(CleanGroup g)
+    {
+        var l = new List<string>();
+        if (g.Disks.Count > 0) l.Add(Loc.F("mac.clean.trash.disks", string.Join(", ", g.Disks)));
+        if (g.Unread.Count > 0) l.Add(Loc.F("mac.clean.trash.unread", string.Join(", ", g.Unread)));
+        return l.Count == 0 ? null : string.Join("\n", l);
     }
 
     void Buttons() { _again.IsEnabled = !_busy; _clean.IsEnabled = !_busy && _rows.Any(r => r.c.IsChecked == true); }
@@ -101,10 +110,18 @@ sealed class CleanerPage : UserControl
     async void Clean()
     {
         var pick = _rows.Where(r => r.c.IsChecked == true).Select(r => r.g).ToList(); if (_busy || pick.Count == 0) return;
-        if (!await _w.Ask(Loc.T("mac.clean.confirm.title"), Loc.F("mac.clean.confirm.text", Fmt.Size(pick.Sum(g => g.Bytes))), Loc.T("mac.clean.go"), true, string.Join("\n", pick.Select(g => $"{g.Name} · {Fmt.Size(g.Bytes)}")))) return;
+        string note = null;
+        if (pick.FirstOrDefault(g => g.IsTrash) is CleanGroup trash)
+        {
+            // counted again: a disk may have been connected since, and its Trash goes too
+            _busy = true; Buttons();
+            try { await Task.Run(() => MacCleanerEngine.Measure(trash, CancellationToken.None)); } finally { _busy = false; Buttons(); }
+            if (TrashNote(trash) is string t) note = "\n\n" + t;
+        }
+        if (!await _w.Ask(Loc.T("mac.clean.confirm.title"), Loc.F("mac.clean.confirm.text", Fmt.Size(pick.Sum(g => g.Bytes))) + note, Loc.T("mac.clean.go"), true, string.Join("\n", pick.Select(g => $"{g.Name} · {Fmt.Size(g.Bytes)}")))) return;
         _busy = true; Buttons(); _sum.Text = Loc.T("mac.clean.busy");
         long bytes = 0; int files = 0; var deleted = new List<string>(); bool trashFailed = false;
-        foreach (var g in pick) { var (b, f, ok) = await MacCleanerEngine.Clean(g, CareView.Running, deleted, CancellationToken.None); bytes += b; files += f; trashFailed |= !ok; }
+        foreach (var g in pick) { var (b, f, ok) = await MacCleanerEngine.Clean(g, MacPrograms.IsRunning, deleted, CancellationToken.None); bytes += b; files += f; trashFailed |= !ok; }
         if (files > 0) MacCleanerEngine.Record(bytes, files, pick.Select(g => g.Name), deleted);
         _w.NotifyChanged(pick.SelectMany(g => g.Roots).Select(r => r.root));
         _w.SetStatus(Loc.F("cleaner.eng.record.title", Fmt.Size(bytes)));
@@ -132,7 +149,7 @@ sealed class StartupPage : UserControl
             var sw = new ToggleSwitch { IsChecked = i.On, OnContent = "", OffContent = "", IsEnabled = i.Mine, MinWidth = 0 }; bool busy = false;
             sw.IsCheckedChanged += async (_, _) => { if (busy) return; busy = true; bool on = sw.IsChecked == true; if (!await MacStartupEngine.Set(i, on)) { sw.IsChecked = !on; _w.SetStatus(Loc.T("mac.start.failed")); } busy = false; };
             var text = Ui.Col(2, Ui.Text(i.Label, 13.5, weight: FontWeight.SemiBold), Ui.Text(i.Program, 12, "TextFaint"));
-            if (i.Missing) text.Children.Add(Ui.Text(Loc.T("mac.start.missing"), 12, "Io")); if (!i.Mine) text.Children.Add(Ui.Text(Loc.T("mac.start.all"), 12, "TextDim"));
+            if (i.Missing) text.Children.Add(Ui.Text(Loc.T("mac.start.missing"), 12, "Io")); if (i.Unknown) text.Children.Add(Ui.Text(Loc.T("mac.start.unknown"), 12, "TextDim")); if (!i.Mine) text.Children.Add(Ui.Text(Loc.T("mac.start.all"), 12, "TextDim"));
             var row = Ui.Grid("*,Auto", "Auto", (text, 0, 0), (sw, 1, 0)); row.Margin = new Thickness(12, 8); _list.Children.Add(row); _list.Children.Add(CareView.Line());
         }
     }
@@ -141,7 +158,7 @@ sealed class StartupPage : UserControl
 sealed class AppsPage : UserControl
 {
     readonly MainWindow _w; readonly StackPanel _list = new(); readonly TextBox _find = new() { PlaceholderText = Loc.T("mac.apps.find"), Width = 220 };
-    List<(AppEntry a, long size)> _apps = new();
+    List<(AppEntry a, long size)> _apps = new(); bool _removing;
     public AppsPage(MainWindow w)
     {
         _w = w; _find.TextChanged += (_, _) => Fill();
@@ -167,11 +184,17 @@ sealed class AppsPage : UserControl
         if (await MacAppsEngine.IsRunning(a.Path)) { await _w.Tell(Loc.F("mac.apps.running.title", a.Name), Loc.T("mac.apps.running.text")); return; }
         var id = await MacAppsEngine.BundleId(a.Path);
         if (id.StartsWith("com.apple.", StringComparison.OrdinalIgnoreCase)) { await _w.Tell(a.Name, Loc.T("mac.apps.apple")); return; }
-        if (!await _w.Ask(Loc.F("mac.apps.confirm.title", a.Name), Loc.T("mac.apps.confirm.text"), Loc.T("mac.apps.remove"), true, a.Path)) return;
-        var why = await Task.Run(() => Files.Delete(a.Path, true));
+        bool link = Files.IsLink(a.Path);   // the app itself is somewhere else and stays there, and so must its settings and data
+        if (!await _w.Ask(Loc.F("mac.apps.confirm.title", a.Name), link ? Loc.F("mac.apps.link.text", MacDisks.Visible(MacNative.Target(a.Path))) : Loc.T("mac.apps.confirm.text"), Loc.T("mac.apps.remove"), true, a.Path)) return;
+        if (_removing) return; _removing = true;   // Finder may be waiting for a password
+        string why; try { why = await Files.TrashApp(a.Path); } finally { _removing = false; }
         if (why != null) { await _w.Tell(Loc.F("mac.apps.failed", a.Name), why); return; }
-        ChangeLog.Record(new ChangeEntry { Module = MacAppsEngine.Module, Title = Loc.F("mac.apps.removed", a.Name), Detail = Loc.T("dup.eng.undo") + "\n" + a.Path });
+        ChangeLog.Record(new ChangeEntry { Module = MacAppsEngine.Module, Title = Loc.F(link ? "mac.apps.link.removed" : "mac.apps.removed", a.Name), Detail = Loc.T("dup.eng.undo") + "\n" + a.Path });
         _w.NotifyChanged(new[] { a.Path });
+        if (link) { _w.SetStatus(Loc.F("mac.apps.link.removed", a.Name)); Load(); return; }
+        // another copy of the app (an older version, one in ~/Applications) uses the same settings and data, so nothing is offered then
+        var (copy, known) = await MacAppsEngine.OtherCopy(id, a.Path);
+        if (copy != null || !known) { _w.SetStatus(Loc.F("mac.apps.removed", a.Name)); Load(); await _w.Tell(Loc.F("mac.apps.removed", a.Name), copy != null ? Loc.F("mac.apps.left.shared", copy) : Loc.T("mac.apps.left.unknown")); return; }
         // leftovers: a second, separate question with the exact list
         var left = MacAppsEngine.Leftovers(CareView.Home, id, a.Name).Where(x => x.sure).Select(x => x.path).ToList();
         var maybe = MacAppsEngine.Leftovers(CareView.Home, id, a.Name).Where(x => !x.sure).Select(x => x.path).ToList();
@@ -191,6 +214,17 @@ sealed class SecurityPage : UserControl
     {
         Content = Ui.Grid("*", "Auto,*", (CareView.Head(Loc.T("care.view.security.title"), Loc.T("mac.sec.intro"), Ui.Button("\uE72C", Loc.T("mac.clean.again"), Fill)), 0, 0), (Ui.Card(new ScrollViewer { Content = _list }, new Thickness(6)), 0, 1)); Fill();
     }
+    /// <summary>
+    /// "State = 1" is on, and so is 2 (every incoming connection is blocked), whose text doesn't say "enabled". The words only count
+    /// if there is no number. Null: can't tell.
+    /// </summary>
+    internal static bool? FirewallOn(string output)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(output, @"State\s*=\s*(\d+)");
+        if (m.Success) return m.Groups[1].Value switch { "1" or "2" => true, "0" => false, _ => null };
+        return output.Contains("enabled", StringComparison.OrdinalIgnoreCase) ? true : output.Contains("disabled", StringComparison.OrdinalIgnoreCase) ? false : (bool?)null;
+    }
+
     async void Fill()
     {
         const string S = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension";
@@ -204,7 +238,9 @@ sealed class SecurityPage : UserControl
         var res = await Task.WhenAll(checks.Select(c => Files.Tool(c.exe, 10_000, c.args))); _list.Children.Clear();
         for (int i = 0; i < checks.Length; i++)
         {
-            var c = checks[i]; bool known = res[i].output.Trim().Length > 0, ok = res[i].output.Contains(c.good, StringComparison.OrdinalIgnoreCase); string color = !known ? "TextDim" : ok ? "Music" : "Io";
+            var c = checks[i]; var text = res[i].output;
+            bool? on = c.key == "firewall" ? FirewallOn(text) : text.Trim().Length == 0 ? (bool?)null : text.Contains(c.good, StringComparison.OrdinalIgnoreCase);
+            bool known = on != null, ok = on == true; string color = !known ? "TextDim" : ok ? "Music" : "Io";
             var row = Ui.Grid("44,*,Auto,Auto", "Auto", (Ui.Icon(!known ? "\uE897" : ok ? "\uEA18" : "\uE7BA", 24, color), 0, 0), (Ui.Col(3, Ui.Text(Loc.T($"mac.sec.{c.key}"), 14, weight: FontWeight.SemiBold), Ui.Text(Loc.T($"mac.sec.{c.key}.text"), 12, "TextDim", wrap: true)), 1, 0), (Ui.Text(Loc.T(!known ? "mac.sec.unknown" : ok ? "mac.sec.on" : "mac.sec.off"), 13, color, FontWeight.SemiBold, new Thickness(12, 0)), 2, 0));
             if (c.settings != null && !ok) { var b = Ui.Button(null, Loc.T("mac.sec.open"), () => Files.OpenUrl(c.settings)); Grid.SetColumn(b, 3); row.Children.Add(b); }
             row.Margin = new Thickness(12, 12); _list.Children.Add(row); _list.Children.Add(CareView.Line());
@@ -311,7 +347,8 @@ sealed class DuplicatesPage : UserControl
     async void Delete()
     {
         var c = _shown.SelectMany(g => g.Files).Where(f => f.Checked).ToList(); if (_busy || c.Count == 0) return;
-        if (!await _w.Ask(Loc.T("dup.confirm.title"), Loc.P("dup.confirm.text", c.Count, Fmt.Count(c.Count), Fmt.Size(c.Sum(f => f.Size))), Loc.T("dup.confirm.button"), true, string.Join("\n", c.Take(60).Select(f => f.Path)) + (c.Count > 60 ? "\n…" : ""))) return;
+        bool cloud = await Task.Run(() => c.Any(f => Protected.IsCloud(f.Path)));
+        if (!await _w.Ask(Loc.T("dup.confirm.title"), Loc.P("dup.confirm.text", c.Count, Fmt.Count(c.Count), Fmt.Size(c.Sum(f => f.Size))) + (cloud ? "\n\n" + Loc.T("mac.delete.cloud") : ""), Loc.T("dup.confirm.button"), true, string.Join("\n", c.Take(60).Select(f => f.Path)) + (c.Count > 60 ? "\n…" : ""))) return;
         _cts = new(); _prog = new(); Busy(true);
         try
         {

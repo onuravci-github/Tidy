@@ -8,6 +8,14 @@ namespace Tidy;
 /// </summary>
 public partial class MainWindow
 {
+#if MAC
+    // some Mac disks keep "Report.mov" and "report.mov" apart; mixing them up would show one under the name of the other. On the
+    // usual disks a pure upper/lower case change then counts as a rename, like any other
+    static readonly StringComparer NameComparer = StringComparer.Ordinal;
+#else
+    static readonly StringComparer NameComparer = StringComparer.OrdinalIgnoreCase;
+#endif
+
     void MarkDirty(string path)
     {
 #if MAC
@@ -43,6 +51,9 @@ public partial class MainWindow
                 p = Path.GetDirectoryName(p);
             }
             if (n == null || !n.IsDir || (n.Flags & (NodeFlags.Reparse | NodeFlags.Gone)) != 0) continue;
+#if MAC
+            if (!n.IsRoot && Scanner.SkipDir?.Invoke(n.FullPath) == true) continue;   // another disk or a server was connected here since the scan
+#endif
             if (!jobs.ContainsKey(n)) jobs[n] = new LiveJob { Card = card, Target = n, Path = n.FullPath };
         }
 
@@ -56,11 +67,15 @@ public partial class MainWindow
                 if (!Directory.Exists(j.Path) && j.Target.Parent != null) MarkDirty(j.Path);
                 return;
             }
-            var existingDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+#if MAC
+            // a disk or server connected inside this folder is listed but not entered, as in the scan
+            if (Scanner.SkipDir != null) j.Entries = j.Entries.Select(e => e.Dir && !e.Reparse && Scanner.SkipDir(Path.Join(j.Path, e.Name)) ? e with { Reparse = true } : e).ToList();
+#endif
+            var existingDirs = new HashSet<string>(NameComparer);
             foreach (var c in j.Target.Children ?? Node.Empty) if (c.IsDir) existingDirs.Add(c.Name);
             var fresh = j.Entries.Where(e => e.Dir && !e.Reparse && !existingDirs.Contains(e.Name)).ToList();
             if (fresh.Count == 0) return;
-            j.NewDirs = new Dictionary<string, Node>(StringComparer.OrdinalIgnoreCase);
+            j.NewDirs = new Dictionary<string, Node>(NameComparer);
             foreach (var e in fresh)
             {
                 try
@@ -84,7 +99,7 @@ public partial class MainWindow
         if (node == null || !node.IsDir || (node.Flags & NodeFlags.Gone) != 0) return 0;
 
         var old = node.Children ?? Node.Empty;
-        var byName = new Dictionary<string, Node>(old.Length, StringComparer.OrdinalIgnoreCase);
+        var byName = new Dictionary<string, Node>(old.Length, NameComparer);
         Node oldSmall = null;
         foreach (var c in old) { if (c.IsSmall) oldSmall = c; else byName.TryAdd(c.Name, c); }
         var list = new List<Node>(j.Entries.Count);
@@ -95,7 +110,7 @@ public partial class MainWindow
 
         foreach (var e in j.Entries)
         {
-            if (!e.Dir && limit > 0 && e.Size < limit && !Scanner.KeepSmall(e.Name, noise))
+            if (!e.Dir && limit > 0 && e.OwnLength < limit && !Scanner.KeepSmall(e.Name, noise))
             {
                 // small file: add to the aggregate entry (drop it if it was previously kept individually)
                 smallBytes += e.Size; smallCount++;
@@ -146,4 +161,9 @@ public partial class MainWindow
         if (_viewRoot != null && (node == _viewRoot || _viewRoot.IsAncestorOf(node) || node.IsAncestorOf(_viewRoot))) _viewDirty = true;
         return 1;
     }
+
+#if MAC && LOCAL_TESTS
+    /// <summary>For tests: applies a folder listing to a tree that isn't on a real disk.</summary>
+    public int ApplyLiveForTest(Node root, List<DirEntry> entries) => ApplyLive(new LiveJob { Card = new DriveCard { Root = root.Name, Node = root }, Target = root, Path = root.FullPath, Entries = entries });
+#endif
 }

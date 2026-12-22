@@ -33,6 +33,11 @@ public static class SafeDelete
         { res.Errors.Add(Loc.F("care.common.err.protected", r)); return res; }
         try { if ((File.GetAttributes(r) & FileAttributes.ReparsePoint) != 0) { res.Errors.Add(Loc.F("care.common.err.link", r)); return res; } }
         catch { return res; }
+#if MAC
+        // a disk or server can be connected anywhere, also inside a cache folder; its files are not a cache
+        if (MacNative.IsMountPoint(r)) { res.Errors.Add(Loc.F("care.common.err.protected", r)); return res; }
+        long volume = MacNative.Device(r);
+#endif
 
         var dirs = new List<string>();
         var stack = new Stack<string>();
@@ -53,6 +58,9 @@ public static class SafeDelete
                 {
                     if ((a & FileAttributes.ReparsePoint) != 0) { res.Skipped++; continue; } // don't follow links
                     if (Protected.IsUserArea(e)) { res.Skipped++; continue; }
+#if MAC
+                    if (MacNative.Device(e) != volume) { res.Skipped++; continue; }
+#endif
                     stack.Push(e);
                     continue;
                 }
@@ -95,6 +103,67 @@ public static class SafeDelete
         }
         catch { return false; }
     }
+
+#if MAC
+    /// <summary>Name of a folder that is being deleted; one that is still there was left by an interrupted cleanup.</summary>
+    public const string Doomed = ".tidy-delete-";
+
+    /// <summary>
+    /// PERMANENTLY deletes a tool's cache folder as one piece, or leaves it whole: a half-emptied cache (a git copy without its
+    /// HEAD, a Gradle entry without its metadata) breaks the tool, so the read-only and personal-file rules of CleanFolder don't
+    /// apply here. The caller passes known tool caches only. Nothing happens if anything in it is newer than
+    /// <paramref name="olderThanUtc"/>, can't be read or is on another volume. Links are removed, never followed.
+    /// </summary>
+    public static CleanResult RemoveWhole(string dir, DateTime olderThanUtc, bool dryRun, CancellationToken ct, Action<string> onDeleted = null)
+    {
+        var res = new CleanResult();
+        string r;
+        try { r = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar); } catch { res.Errors.Add(Loc.F("care.common.err.invalid_path", dir)); return res; }
+        if (!Directory.Exists(r)) return res;
+        if (Protected.MustNotDelete(r) || Protected.IsCleanForbidden(r) || MacNative.IsMountPoint(r)) { res.Errors.Add(Loc.F("care.common.err.protected", r)); return res; }
+        if ((new DirectoryInfo(r).Attributes & FileAttributes.ReparsePoint) != 0) { res.Errors.Add(Loc.F("care.common.err.link", r)); return res; }
+        bool half = Path.GetFileName(r).StartsWith(Doomed, StringComparison.Ordinal);
+        long volume = MacNative.Device(r);
+
+        // false: leave the folder alone
+        bool Count(string top, bool check, out long bytes, out int files)
+        {
+            bytes = 0; files = 0;
+            var todo = new Stack<string>(); todo.Push(top);
+            while (todo.TryPop(out var d))
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    foreach (var e in new DirectoryInfo(d).EnumerateFileSystemInfos())
+                    {
+                        if ((e.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        if (e is DirectoryInfo)
+                        {
+                            if (check && (Protected.IsUserArea(e.FullName) || MacNative.Device(e.FullName) != volume)) return false;
+                            todo.Push(e.FullName); continue;
+                        }
+                        if (check && !half && (e.LastWriteTimeUtc > olderThanUtc || e.CreationTimeUtc > olderThanUtc)) return false;
+                        bytes += ((FileInfo)e).Length; files++;
+                    }
+                }
+                catch (Exception x) when (x is not OperationCanceledException) { if (check) return false; }
+            }
+            return true;
+        }
+
+        if (!Count(r, true, out var size, out var n)) { res.Skipped++; return res; }
+        res.Bytes = size; res.Files = n;
+        if (dryRun) return res;
+        // first out of the tool's sight in one step, then deleted: whatever happens in between, the tool never sees half a cache
+        var gone = half ? r : Path.Combine(Path.GetDirectoryName(r), Doomed + Guid.NewGuid().ToString("N")[..8]);
+        if (!half) try { Directory.Move(r, gone); } catch { res.Bytes = 0; res.Files = 0; res.Skipped++; return res; }
+        try { Directory.Delete(gone, true); }
+        catch (Exception e) { res.Errors.Add(e.Message); Count(gone, false, out var left, out var leftFiles); res.Bytes = Math.Max(0, size - left); res.Files = Math.Max(0, n - leftFiles); }
+        res.Dirs++; onDeleted?.Invoke(r);
+        return res;
+    }
+#endif
 
 #if !MAC
     /// <summary>Moves files/folders to the Recycle Bin (refuses protected ones). Returns the ones moved successfully.</summary>

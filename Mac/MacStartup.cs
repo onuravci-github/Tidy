@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using System.Text.Json;
 
 namespace Tidy.Care;
@@ -6,6 +7,8 @@ namespace Tidy.Care;
 public sealed class LaunchItem
 {
     public string Path, Label, Program; public bool Mine, On, Missing;
+    /// <summary>launchd didn't say whether it is switched off; On is then only what its file says.</summary>
+    public bool Unknown;
 }
 
 /// <summary>Background items that start by themselves (launch agents and daemons). Only the user's own can be switched, and never deleted.</summary>
@@ -18,9 +21,8 @@ public static class MacStartupEngine
 
     public static async Task<List<LaunchItem>> List()
     {
-        var off = new HashSet<string>();
-        var (_, disabled) = await Files.Tool("/bin/launchctl", 10_000, "print-disabled", await Domain());
-        foreach (var line in disabled.Split('\n')) if (line.Contains("=> disabled") || line.Contains("=> true")) { var p = line.Split('"'); if (p.Length > 1) off.Add(p[1]); }
+        // agents and daemons have separate switches: one list for the user, one for the whole Mac
+        var user = await Overrides(LoginItem.Domain); var system = await Overrides("system");
         var l = new List<LaunchItem>();
         foreach (var dir in new[] { Mine, "/Library/LaunchAgents", "/Library/LaunchDaemons" })
         {
@@ -34,7 +36,9 @@ public static class MacStartupEngine
                     using var d = JsonDocument.Parse(json); var r = d.RootElement;
                     var label = r.TryGetProperty("Label", out var lb) ? lb.GetString() : System.IO.Path.GetFileNameWithoutExtension(f);
                     var prog = r.TryGetProperty("Program", out var pr) ? pr.GetString() : r.TryGetProperty("ProgramArguments", out var pa) && pa.GetArrayLength() > 0 ? pa[0].GetString() : "";
-                    l.Add(new LaunchItem { Path = f, Label = label, Program = prog, Mine = dir == Mine, On = !off.Contains(label), Missing = prog.StartsWith('/') && !File.Exists(prog) });
+                    var known = dir == "/Library/LaunchDaemons" ? system : user;
+                    bool off = known != null && known.TryGetValue(label, out var o) ? o : r.TryGetProperty("Disabled", out var ds) && ds.ValueKind == JsonValueKind.True;
+                    l.Add(new LaunchItem { Path = f, Label = label, Program = prog, Mine = dir == Mine, On = !off, Unknown = known == null, Missing = prog.StartsWith('/') && !File.Exists(prog) });
                 }
                 catch { }
             }
@@ -42,13 +46,28 @@ public static class MacStartupEngine
         return l.OrderByDescending(x => x.Mine).ThenBy(x => x.Label, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    static async Task<string> Domain() => "gui/" + (await Files.Tool("/usr/bin/id", 5000, "-u")).output.Trim();
+    /// <summary>What launchd was told about items by name: true = switched off. It keeps this apart from the files. Null: couldn't be read.</summary>
+    internal static async Task<Dictionary<string, bool>> Overrides(string domain)
+    {
+        var (exit, output) = await Files.Tool("/bin/launchctl", 10_000, "print-disabled", domain);
+        if (exit != 0) return null;
+        var d = new Dictionary<string, bool>();
+        foreach (var line in output.Split('\n'))
+        {
+            var p = line.Split('"'); if (p.Length < 3) continue;   // "name" => disabled   (older systems: => true)
+            var state = p[2].Replace("=>", "").Trim();
+            if (state is "disabled" or "true") d[p[1]] = true; else if (state is "enabled" or "false") d[p[1]] = false;
+        }
+        return d;
+    }
 
     static async Task<bool> Switch(string label, string path, bool on)
     {
-        var dom = await Domain();
+        var dom = LoginItem.Domain;
         var (exit, _) = await Files.Tool("/bin/launchctl", 10_000, on ? "enable" : "disable", dom + "/" + label);
         if (exit != 0) return false;
+        // Tidy's own item: stopping it would close this Tidy in the middle of the click, starting it would open a second one
+        if (label == AppPaths.Id) return true;
         // takes effect now too; "already running / not running" answers don't matter
         if (on) await Files.Tool("/bin/launchctl", 10_000, "bootstrap", dom, path); else await Files.Tool("/bin/launchctl", 10_000, "bootout", dom + "/" + label);
         return true;
@@ -79,6 +98,8 @@ public static class MacAppsEngine
         var l = new List<(string, bool)>();
         // an identifier needs at least "com.maker.app"; Apple's own apps are never offered
         if (id.Split('.').Length < 3 || id.StartsWith("com.apple.", StringComparison.OrdinalIgnoreCase) || id.IndexOfAny(new[] { '/', '\\', '*', '?' }) >= 0) return l;
+        // another installed copy still uses all of it (OtherCopy tells which one)
+        if (InstalledCopy(id, null) != null) return l;
         string lib = System.IO.Path.Combine(home, "Library");
         void Add(string p, bool sure) { if (Files.Exists(p) && !Protected.IsSystemRoot(p) && !l.Any(x => x.Item1 == p)) l.Add((p, sure)); }
         foreach (var d in new[] { "Caches", "Application Support", "Containers", "HTTPStorages", "WebKit", "Logs", "Application Scripts" }) Add(System.IO.Path.Combine(lib, d, id), true);
@@ -89,5 +110,49 @@ public static class MacAppsEngine
         return l;
     }
 
-    public static async Task<bool> IsRunning(string app) => (await Files.Tool("/usr/bin/pgrep", 5000, "-f", app + "/Contents/MacOS/")).exit == 0;
+    /// <summary>
+    /// Another copy of the app with the same identifier: both share one set of settings and data. Null if none was found.
+    /// known = false: Spotlight couldn't be asked, so there may be one all the same.
+    /// </summary>
+    /// <param name="removed">The copy that is being removed.</param>
+    public static async Task<(string copy, bool known)> OtherCopy(string id, string removed)
+    {
+        if (id.Length == 0) return (null, true);
+        var copy = await Task.Run(() => InstalledCopy(id, removed));
+        if (copy != null || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_')) return (copy, copy != null);
+        // copies outside the Applications folders: ask Spotlight (its answer may be a little old, so the path is checked)
+        var (exit, found) = await Files.Tool("/usr/bin/mdfind", 15_000, $"kMDItemCFBundleIdentifier == \"{id}\"c");
+        return exit != 0 ? (null, false) : (found.Split('\n').FirstOrDefault(p => p.StartsWith('/') && p.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && !p.Contains("/.Trash") && Plain(p) != Plain(removed ?? "") && Directory.Exists(p)), true);
+    }
+
+    static string InstalledCopy(string id, string removed) => AppEntry.List(false).Select(a => a.Path).FirstOrDefault(p => p != removed && HasId(p, id));
+
+    static bool HasId(string app, string id)
+    {
+        try
+        {
+            // both kinds of Info.plist hold the identifier as plain characters, so only the few likely ones need plutil
+            if (!Encoding.Latin1.GetString(File.ReadAllBytes(System.IO.Path.Combine(app, "Contents", "Info.plist"))).Contains(id, StringComparison.OrdinalIgnoreCase)) return false;
+            var its = Task.Run(() => BundleId(app)).GetAwaiter().GetResult();
+            return its.Length == 0 || its.Equals(id, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    // macOS may hand out the same name with composed or separate accents ("ü" or "u" + dots)
+    static string Plain(string path) => path.Normalize(NormalizationForm.FormC);
+
+    /// <summary>Is any program from inside the app running? If macOS doesn't say, the answer is yes, so nothing gets removed.</summary>
+    public static Task<bool> IsRunning(string app) => Task.Run(() =>
+    {
+        var open = MacNative.RunningPrograms(); if (open == null) return true;
+        // the app in the list can be a link (moved to another disk, installed by Nix); macOS names the real place
+        var real = MacDisks.Visible(MacNative.Target(app));
+        return open.Any(p => Inside(MacDisks.Visible(p), app) || Inside(MacDisks.Visible(p), real));
+    });
+
+    /// <summary>Does this program belong to the app? Of one started as "./X.app/…" only the app's name is known.</summary>
+    internal static bool Inside(string program, string app) => program.StartsWith('/')
+        ? Plain(program).StartsWith(Plain(app) + "/", StringComparison.OrdinalIgnoreCase)
+        : Plain("/" + program).Contains("/" + Plain(System.IO.Path.GetFileName(app)) + "/", StringComparison.OrdinalIgnoreCase);
 }

@@ -35,8 +35,14 @@ public partial class MainWindow : Window
     Node _viewRoot;
     readonly HashSet<Node> _expanded = new();
 
+    /// <summary>
+    /// The height of a Mac title bar. macOS puts the three window buttons in its middle and Avalonia can't move them,
+    /// so everything else up there is made small enough to sit on the same line.
+    /// </summary>
+    const double TitleBar = 28;
+
     // page parts
-    readonly Grid Root = new() { RowDefinitions = new RowDefinitions("48,*,28") };
+    readonly Grid Root = new() { RowDefinitions = new RowDefinitions(FormattableString.Invariant($"{TitleBar + 10},*,28")) };
     readonly Panel _pages = new();
     readonly TextBlock Status = Ui.Text("", 12, "TextDim"), IndexStatus = Ui.Text("", 12, "TextFaint"), DeleteText = Ui.Text("", 12, "TextDim");
     readonly StackPanel _nav;
@@ -54,11 +60,11 @@ public partial class MainWindow : Window
         Width = _settings.Width; Height = _settings.Height; MinWidth = 1000; MinHeight = 640;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ExtendClientAreaToDecorationsHint = true;
-        ExtendClientAreaTitleBarHeightHint = 48;
+        ExtendClientAreaTitleBarHeightHint = TitleBar;
         if (_settings.Maximized) WindowState = WindowState.Maximized;
         _index.Favored = new HashSet<string>(_settings.Favored, StringComparer.OrdinalIgnoreCase);
         Scanner.SmallLimit = Math.Max(0, _settings.SmallFileKB) * 1024;
-        _drives = MacDisks.List();
+        _drives = MacDisks.List(startupOnly: true);   // the others follow in Start, in the background
 
         _nav = Ui.Row(10, Ui.Divider(2), Ui.Button("\uE72B", Loc.T("ui.top.backhome"), ShowLaunch, "ghost", Loc.T("ui.top.backhome.tip")), _navIcon, _navName);
         _nav.IsVisible = false;
@@ -77,25 +83,34 @@ public partial class MainWindow : Window
         ShowLaunch();
     }
 
-    bool _reallyExit;
+    bool _reallyExit, _leavingFull;
     void OnClosing(object s, WindowClosingEventArgs e)
     {
         _settings.Maximized = WindowState == WindowState.Maximized;
         if (WindowState == WindowState.Normal) { _settings.Width = Width; _settings.Height = Height; }
         _settings.Save();
-        if (_reallyExit || e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown) return;
+        if (_reallyExit || e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown) { _leavingFull = false; return; }
         // the red button hides the window; Tidy stays in the menu bar so search is always ready (Settings can turn this off)
         e.Cancel = true;
-        if (_settings.Tray) Hide(); else Dispatcher.UIThread.Post(App.Quit);
+        if (!_settings.Tray) { Dispatcher.UIThread.Post(App.Quit); return; }
+        if (_leavingFull) return;
+        if (WindowState != WindowState.FullScreen) { Hide(); return; }
+        // hiding a full screen window leaves its empty black Space on screen: go back to a normal window first.
+        // Nothing tells when that animation (under a second) is over, so wait a little longer than it takes
+        _leavingFull = true; WindowState = WindowState.Normal;
+        DispatcherTimer.RunOnce(() => { if (_leavingFull) { _leavingFull = false; Hide(); } }, TimeSpan.FromSeconds(1.5));
     }
 
     public void BringToFront()
     {
+        _leavingFull = false;   // opened again before it was hidden
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
         RefreshViewIfDirty();
         if (_indexDirty && _drives.All(d => d.Scanner == null)) RebuildIndex();
+        _ = RefreshDisks();
+        App.CheckPendingUpdate();   // an update found while the window was hidden
     }
 
     /// <summary>Starts scanning (once). On the very first start the disk-access question comes first.</summary>
@@ -112,6 +127,9 @@ public partial class MainWindow : Window
                 await Tell(Loc.T("mac.access.title"), Loc.T("mac.access.after"));
             }
         }
+        // at login, external disks can appear a little after Tidy. A server that doesn't answer must not hold up the start-up disk
+        await Task.WhenAny(RefreshDisks(), Task.Delay(10_000));
+        _firstScan = true;
         foreach (var d in _drives.Where(d => d.Indexed).ToList()) if (d.Node == null) await ScanDrive(d);
         Scanner.ReleaseNamePool();
         await Task.Delay(3000);
@@ -126,29 +144,32 @@ public partial class MainWindow : Window
     Control BuildTitleBar()
     {
         using var s = AssetLoader.Open(new Uri("avares://Tidy/Assets/Tidy-512.png"));
-        var logo = new Image { Source = Bitmap.DecodeToWidth(s, 64), Width = 26, Height = 26 };
+        var logo = new Image { Source = Bitmap.DecodeToWidth(s, 64), Width = 20, Height = 20 };
         var home = Ui.Button(null, "", ShowLaunch, "ghost", Loc.T("ui.top.logo.tip"));
-        home.Height = 38; home.Content = Ui.Row(10, logo, Ui.Text("Tidy", 15, weight: FontWeight.SemiBold));
+        home.Height = 26; home.Content = Ui.Row(8, logo, Ui.Text("Tidy", 15, weight: FontWeight.SemiBold));
 
-        SearchBox = new TextBox { PlaceholderText = Loc.T("ui.search.hint"), FontSize = 14, Classes = { "plain" }, VerticalAlignment = VerticalAlignment.Center };
+        SearchBox = new TextBox { PlaceholderText = Loc.T("ui.search.hint"), FontSize = 13, Classes = { "plain" }, VerticalAlignment = VerticalAlignment.Center };
         var clear = Ui.Button("\uE711", null, () => { SearchBox.Text = ""; SearchBox.Focus(); }, "icon", Loc.T("ui.search.clear.tip"));
-        clear.Width = clear.Height = 28; clear.IsVisible = false; ((GlyphIcon)clear.Content).Size = 10;
-        var key = new Border { Background = Ui.Res("Bg3"), CornerRadius = new CornerRadius(5), Padding = new Thickness(7, 2), Margin = new Thickness(0, 0, 8, 0), Child = Ui.Text("⌘F", 11.5, "TextDim"), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        clear.Width = clear.Height = 20; clear.IsVisible = false; ((GlyphIcon)clear.Content).Size = 9;
+        var key = new Border { Background = Ui.Res("Bg3"), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 0), Margin = new Thickness(0, 0, 5, 0), Child = Ui.Text("⌘F", 11, "TextDim"), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         SearchBox.TextChanged += (_, _) => { clear.IsVisible = !string.IsNullOrEmpty(SearchBox.Text); key.IsVisible = !clear.IsVisible; };
         _searchBorder = new Border
         {
-            MaxWidth = 600, Height = 34, Margin = new Thickness(24, 0), CornerRadius = new CornerRadius(9), Background = Ui.Res("Bg2"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(1),
-            Child = Ui.Grid("36,*,Auto", "*", (Ui.Icon("\uE721", 15, "TextDim"), 0, 0), (SearchBox, 1, 0), (Ui.Row(0, key, clear), 2, 0)),
+            MaxWidth = 600, Height = 24, Margin = new Thickness(24, 0), CornerRadius = new CornerRadius(7), VerticalAlignment = VerticalAlignment.Center, Background = Ui.Res("Bg2"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(1),
+            Child = Ui.Grid("32,*,Auto", "*", (Ui.Icon("\uE721", 13, "TextDim"), 0, 0), (SearchBox, 1, 0), (Ui.Row(0, key, clear), 2, 0)),
         };
         SearchBox.GotFocus += (_, _) => _searchBorder.BorderBrush = Ui.Res("Accent");
         SearchBox.LostFocus += (_, _) => _searchBorder.BorderBrush = Ui.Res("Line");
 
         // the three window buttons sit on the left on a Mac (on the right in the development preview)
         bool mac = OperatingSystem.IsMacOS();
-        var bar = Ui.Grid("Auto,*,Auto", "*", (Ui.Row(6, home, _nav), 0, 0), (_searchBorder, 1, 0),
-            (Ui.Row(4, Ui.Button("\uE713", null, ShowSettings, "icon", Loc.T("ui.top.settings.tip")), Ui.Button("\uE897", null, ShowHelp, "icon", Loc.T("ui.top.help.tip"))), 2, 0));
-        bar.Background = Brushes.Transparent;
-        bar.Margin = new Thickness(mac ? 78 : 10, 0, mac ? 10 : 150, 0);
+        var set = Ui.Button("\uE713", null, ShowSettings, "icon", Loc.T("ui.top.settings.tip")); var help = Ui.Button("\uE897", null, ShowHelp, "icon", Loc.T("ui.top.help.tip"));
+        set.Height = help.Height = 26; foreach (var b in _nav.Children.OfType<Button>()) b.Height = 26;
+        var line = Ui.Grid("Auto,*,Auto", "*", (Ui.Row(6, home, _nav), 0, 0), (_searchBorder, 1, 0), (Ui.Row(4, set, help), 2, 0));
+        line.Height = TitleBar; line.VerticalAlignment = VerticalAlignment.Top;
+        line.Margin = new Thickness(mac ? 78 : 10, 0, mac ? 10 : 150, 0);
+        // the whole strip moves the window, also the free space below the line
+        var bar = new Panel { Background = Brushes.Transparent, Children = { line } };
         bar.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(bar).Properties.IsLeftButtonPressed || e.Handled) return;
@@ -163,7 +184,9 @@ public partial class MainWindow : Window
         DeleteText.IsVisible = false; DeleteText.MaxWidth = 420; DeleteText.Cursor = new Cursor(StandardCursorType.Hand);
         DeleteText.PointerPressed += (_, _) => { if (!_deleting) { _deleteErrors.Clear(); UpdateDeleteRow(); } };
         Status.Margin = new Thickness(16, 0);
-        var right = Ui.Row(14, DeleteText, _scanBar, IndexStatus); right.Margin = new Thickness(0, 0, 16, 0);
+        _moveText.MaxWidth = 420; _moveStop = Ui.Button(null, Loc.T("dialog.cancel"), CancelMove); _moveStop.Height = 20; _moveStop.FontSize = 12; _moveStop.Padding = new Thickness(10, 0); _moveStop.CornerRadius = new CornerRadius(5);
+        _moveRow = Ui.Row(8, _moveText, _moveStop); _moveRow.IsVisible = false;
+        var right = Ui.Row(14, _moveRow, DeleteText, _scanBar, IndexStatus); right.Margin = new Thickness(0, 0, 16, 0);
         var b = new Border { Background = Ui.Res("Bg1"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(0, 1, 0, 0), Child = Ui.Grid("*,Auto", "*", (Status, 0, 0), (right, 1, 0)) };
         Grid.SetRow(b, 2);
         return b;
@@ -264,7 +287,7 @@ public partial class MainWindow : Window
         var head = Ui.Grid("*,Auto", "Auto",
             (Ui.Col(4, Ui.Text(Loc.T("ui.home.title"), 18, weight: FontWeight.SemiBold), Ui.Text(Loc.T("ui.home.sub"), 13, "TextDim", wrap: true)), 0, 0),
             (Ui.Row(8, Ui.Button("\uE838", Loc.T("ui.home.pickfolder"), PickFolder, tip: Loc.T("ui.home.pickfolder.tip")),
-                Ui.Button("\uE72C", Loc.T("ui.home.rescanall"), async () => { foreach (var d in _drives.Where(d => d.Indexed || d.Node != null).ToList()) await ScanDrive(d); }, tip: Loc.T("ui.home.rescanall.tip"))), 1, 0));
+                Ui.Button("\uE72C", Loc.T("ui.home.rescanall"), async () => { await RefreshDisks(); foreach (var d in _drives.Where(d => d.Indexed || d.Node != null).ToList()) await ScanDrive(d); }, tip: Loc.T("ui.home.rescanall.tip"))), 1, 0));
         var body = Ui.Col(24, head, _driveList); body.Margin = new Thickness(32, 24); body.MaxWidth = 1240;
         return new ScrollViewer { Content = body, IsVisible = false };
     }
@@ -305,6 +328,57 @@ public partial class MainWindow : Window
         foreach (var d in _drives) d.RefreshSpace();
         ShowPage(HomeView, "disk");
         Status.Text = Loc.T("main.status.home");
+        _ = RefreshDisks();
+    }
+
+    Task _disksTask; bool _disksAgain, _firstScan;
+
+    /// <summary>
+    /// Disks connected or taken out since the last look. After the first scan has begun, a new one waits for a click before it is
+    /// scanned: opening any disk image counts as a new disk, and a running scan would keep it from being ejected.
+    /// </summary>
+    Task RefreshDisks()
+    {
+        if (_disksTask is { IsCompleted: false }) { _disksAgain = true; return _disksTask; }
+        return _disksTask = LookForDisks();
+    }
+
+    async Task LookForDisks()
+    {
+        try
+        {
+            do
+            {
+                _disksAgain = false;
+                var now = await Task.Run(() => MacDisks.List());   // a sleeping disk or a lost server can take seconds to answer
+                if (now.Count == 0) return;
+                foreach (var gone in _drives.Where(d => now.All(n => n.Root != d.Root)).ToList()) RemoveDrive(gone);
+                foreach (var n in now.Where(n => _drives.All(d => d.Root != n.Root)).ToList())
+                {
+                    if (_firstScan) { n.Indexed = false; n.SetState(Loc.T("main.drive.clicktoscan"), 0xFF5D6470); }
+                    _drives.Add(n); _driveList.Children.Add(DriveTile(n));
+                }
+            } while (_disksAgain);
+            _ = CleanMoves();   // the disk of an unfinished move may be back
+        }
+        catch (Exception e) { App.LogError(e); }
+    }
+
+    void RemoveDrive(DriveCard c)
+    {
+        bool waited = _wantOpen != null && DriveOf(_wantOpen) == c;
+        _drives.Remove(c);
+        if (_driveList.Children.FirstOrDefault(t => t.DataContext == c) is Control tile) _driveList.Children.Remove(tile);
+        foreach (var w in _watchers.Where(w => w.Path == c.Root).ToList()) { w.Dispose(); _watchers.Remove(w); }
+        _lastFullScan.Remove(c.Root); _overflow.TryRemove(c.Root, out _);
+        var under = c.Root + System.IO.Path.DirectorySeparatorChar;
+        bool shown = _viewRoot != null && (_viewRoot.Root == c.Node || _viewRoot.FullPath.StartsWith(under, StringComparison.OrdinalIgnoreCase));
+        foreach (var (path, node) in _extraRoots.Where(x => x.Key.StartsWith(under, StringComparison.OrdinalIgnoreCase)).ToList()) { Scanner.MarkGone(node); _extraRoots.Remove(path); }
+        if (waited) _wantOpen = null;
+        if (c.Node != null) { Scanner.MarkGone(c.Node); ScheduleIndex(1); }
+        if (_scopeNode != null && (_scopeNode.Flags & NodeFlags.Gone) != 0) SetScope(null, Loc.T("main.scope.all"));
+        if (shown) { _expanded.Clear(); ClearAnalysis(); }
+        if ((shown || waited) && MapView.IsVisible) ShowHome();
     }
 
     async void PickFolder()
@@ -367,10 +441,12 @@ public partial class MainWindow : Window
         card.Queued = false;
         try
         {
+            if (!_drives.Contains(card)) { card.Scanner = null; return; }   // taken out while it waited
             card.SetState(Loc.T("main.drive.scanning"), 0xFFB8AEFF);
             _progressTimer.Start();
             var sw = Stopwatch.StartNew();
             var node = await Task.Run(() => sc.Scan(card.Root, CancellationToken.None));
+            if (!_drives.Contains(card)) { card.Scanner = null; return; }   // taken out during the scan
             var old = card.Node;
             card.Node = node; card.Scanner = null;
             Scanner.ReleaseNamePool();
@@ -380,15 +456,11 @@ public partial class MainWindow : Window
             if (old != null) Scanner.MarkGone(old);
             ScheduleIndex(1);
             if (_viewRoot != null && old != null && (_viewRoot == old || old.IsAncestorOf(_viewRoot)))
-            {
-                var sel = SelectedTreeNode()?.FullPath;
-                ShowAnalysis(Scanner.FindPath(node, _viewRoot.FullPath) ?? node, MapView.IsVisible);
-                if (sel != null && Scanner.FindPath(node, sel) is Node sn) RevealInTree(sn);
-            }
+                SwapAnalysis(node);
             if (_wantOpen != null && DriveOf(_wantOpen) == card)
             {
                 var want = Scanner.FindPath(node, _wantOpen) ?? node; _wantOpen = null;
-                if (MapView.IsVisible) { ShowAnalysis(node); if (want != node) RevealInTree(want); }
+                if (MapView.IsVisible) { ShowAnalysis(node, focus: !SearchBox.IsFocused); if (want != node) RevealInTree(want); }
             }
         }
         catch (Exception ex) { card.Scanner = null; card.SetState(Loc.F("main.drive.error", ex.Message), 0xFFFF5C6C); App.LogError(ex); }
@@ -452,6 +524,18 @@ public partial class MainWindow : Window
         return done.Task;
     }
 
+    IInputElement _focusBefore;   // what had the keyboard before a card opened
+
+    /// <summary>A closed card takes the keyboard with it: give it back, or the arrow keys, Return and Space stop working in the lists.</summary>
+    void ReturnFocus()
+    {
+        if (OverlayOpen) { Root.Children[^1].Focus(); return; }   // another card is still (or already) open
+        var c = _focusBefore as Control; _focusBefore = null;
+        if (FocusManager.GetFocusedElement() != null) return;
+        if (c is not { IsEffectivelyVisible: true } || TopLevel.GetTopLevel(c) == null) c = MapView.IsVisible ? TreeList : SearchView.IsVisible ? HitList : null;
+        if (c is ListBox l) FocusList(l); else c?.Focus();
+    }
+
     /// <summary>A card over the dimmed window. Esc or a click outside closes it; Return confirms.</summary>
     Control Overlay(Control content, double width, Action cancel, Action confirm = null)
     {
@@ -461,6 +545,9 @@ public partial class MainWindow : Window
         ov.Children.Add(card);
         ov.PointerPressed += (_, e) => { if (e.Source == ov) cancel(); };
         ov.KeyDown += (_, e) => { if (e.Key == Key.Escape) { cancel(); e.Handled = true; } else if (e.Key == Key.Enter && confirm != null) { confirm(); e.Handled = true; } };
+        // of a list row only the list is remembered: the row itself can be gone or show something else by then
+        if (!OverlayOpen && FocusManager.GetFocusedElement() is { } f) _focusBefore = f is ListBoxItem i ? ItemsControl.ItemsControlFromItemContainer(i) : f;
+        ov.DetachedFromVisualTree += (_, _) => Dispatcher.UIThread.Post(ReturnFocus, DispatcherPriority.Background);
         Root.Children.Add(ov);
         Dispatcher.UIThread.Post(() => ov.Focus());
         return ov;

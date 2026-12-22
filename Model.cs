@@ -103,7 +103,12 @@ public sealed class SmallNode : Node
 }
 
 /// <summary>A single item directly inside a folder (live watching).</summary>
-public readonly record struct DirEntry(string Name, bool Dir, bool Reparse, long Size, long LastWrite);
+/// <param name="Length">The file's own length when it differs from the space it takes (cloud-only files take none); 0 = same as Size.</param>
+public readonly record struct DirEntry(string Name, bool Dir, bool Reparse, long Size, long LastWrite, long Length = 0)
+{
+    /// <summary>What decides whether a file is "small": a film that is only in the cloud is not, although it takes no space here.</summary>
+    public long OwnLength => Math.Max(Size, Length);
+}
 
 /// <summary>Extension → short id table. 0 = no extension.</summary>
 public static class ExtTable
@@ -332,7 +337,7 @@ public sealed class Scanner
             {
                 long lw = 0; try { lw = Node.RoundTime(e.LastWriteTimeUtc.UtcTicks); } catch { }
                 bool dir = e.IsDirectory;
-                return new DirEntry(e.FileName.ToString(), dir, dir && (e.Attributes & FileAttributes.ReparsePoint) != 0, dir ? 0 : LengthOf(ref e), lw);
+                return new DirEntry(e.FileName.ToString(), dir, dir && (e.Attributes & FileAttributes.ReparsePoint) != 0, dir ? 0 : LengthOf(ref e), lw, dir ? 0 : e.Length);
             }, Opts);
             return en.ToList();
         }
@@ -352,7 +357,7 @@ public sealed class Scanner
             var en = new FileSystemEnumerable<Node>(path, (ref FileSystemEntry e) =>
             {
                 long len = e.IsDirectory ? 0 : LengthOf(ref e);
-                if (!e.IsDirectory && limit > 0 && len < limit && !KeepSmall(e.FileName, noise))
+                if (!e.IsDirectory && limit > 0 && e.Length < limit && !KeepSmall(e.FileName, noise))
                 {
                     // small file: don't create a node, add it to the folder's total
                     smallBytes += len; smallCount++;
@@ -521,7 +526,16 @@ public sealed class Scanner
         {
             if (n.Children == null) return null;
             Node next = null;
+#if MAC
+            // some Mac disks keep "Report" and "report" apart: the exact name wins, upper/lower case is only ignored if there is none
+            foreach (var c in n.Children)
+            {
+                if (string.Equals(c.Name, part, StringComparison.Ordinal)) { next = c; break; }
+                if (next == null && string.Equals(c.Name, part, StringComparison.OrdinalIgnoreCase)) next = c;
+            }
+#else
             foreach (var c in n.Children) if (string.Equals(c.Name, part, StringComparison.OrdinalIgnoreCase)) { next = c; break; }
+#endif
             if (next == null) return null;
             n = next;
         }

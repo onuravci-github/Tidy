@@ -41,7 +41,12 @@ public partial class MainWindow
             if (l != Loc.Lang) { Close_(); await Tell(Loc.T("settings.language.restart.title"), Loc.T("mac.language.restart")); }
         }));
         b.Children.Add(Section(Loc.T("settings.startup.section")));
-        b.Children.Add(Toggle(Loc.T("settings.startup.title"), Loc.T("settings.startup.desc"), LoginItem.On, LoginItem.Set));
+        b.Children.Add(Toggle(Loc.T("settings.startup.title"), Loc.T("settings.startup.desc"), LoginItem.On, on =>
+        {
+            if (LoginItem.Set(on)) return true;
+            _ = Tell(Loc.T("settings.startup.title"), Loc.T(on && !LoginItem.Installed ? "mac.start.moveapp" : "mac.start.failed"));
+            return false;
+        }));
         b.Children.Add(Toggle(Loc.T("settings.tray.title"), Loc.T("settings.tray.desc"), _settings.Tray, on => { _settings.Tray = on; _settings.Save(); return true; }));
 
         b.Children.Add(Section(Loc.T("mac.access.section")));

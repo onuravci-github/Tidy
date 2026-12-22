@@ -13,8 +13,36 @@ public static class MacDisks
     public static void Setup()
     {
         if (!OperatingSystem.IsMacOS()) return;
-        Scanner.SkipDir = NotEntered.Contains;
+        MountSet();
+        Scanner.SkipDir = p => NotEntered.Contains(p) || MountSet().Contains(p);
         Scanner.DiskSize = MacNative.SizeOnDisk;
+    }
+
+    /// <summary>
+    /// Where disks and servers are connected right now ("/Volumes/USB", "/Users/x/OrbStack"). They can be anywhere, not only under
+    /// /Volumes. Comes from the system's own list, so no server is contacted; .NET's list, which does ask them, is only the reserve.
+    /// </summary>
+    public static string[] Mounts()
+    {
+        if (!OperatingSystem.IsMacOS()) return Array.Empty<string>();
+        try { return (MacNative.MountPoints() ?? DriveInfo.GetDrives().Select(d => d.Name)).Select(d => Visible(d.TrimEnd('/'))).Where(m => m.Length > 0).Distinct().ToArray(); } catch { return Array.Empty<string>(); }
+    }
+
+    // the scanner asks once per folder, so the list is kept for a few seconds
+    static volatile HashSet<string> _mounts = new(); static long _mountsRead = -60_000;
+    static HashSet<string> MountSet()
+    {
+        long now = Environment.TickCount64, read = Interlocked.Read(ref _mountsRead);
+        if (now - read > 5000 && Interlocked.CompareExchange(ref _mountsRead, now, read) == read) _mounts = new(Mounts(), StringComparer.Ordinal);
+        return _mounts;
+    }
+
+    /// <summary>The first disk or server that is connected at this folder or somewhere inside it, otherwise null.</summary>
+    public static string ConnectedIn(string path)
+    {
+        if (!OperatingSystem.IsMacOS()) return null;
+        var p = Visible(MacNative.RealPath(path));
+        return Mounts().FirstOrDefault(m => m.Equals(p, StringComparison.OrdinalIgnoreCase) || m.StartsWith(p + "/", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The path as the user knows it: "/System/Volumes/Data/Users/x" is "/Users/x".</summary>
@@ -22,7 +50,8 @@ public static class MacDisks
         path.StartsWith(DataVolume + "/", StringComparison.Ordinal) ? path[DataVolume.Length..] : path;
 
     /// <summary>The start-up disk first, then everything mounted under /Volumes.</summary>
-    public static List<DriveCard> List()
+    /// <param name="startupOnly">Leaves the other disks out without touching them: a server that is gone can take minutes to answer.</param>
+    public static List<DriveCard> List(bool startupOnly = false)
     {
         var list = new List<DriveCard>();
         // development preview / tests: one folder stands in for the disk
@@ -34,8 +63,11 @@ public static class MacDisks
         var others = new List<string>();
         try
         {
-            foreach (var d in new DirectoryInfo("/Volumes").GetDirectories())
+            var connected = startupOnly ? new HashSet<string>(Mounts(), StringComparer.Ordinal) : null;
+            foreach (var path in Directory.GetDirectories("/Volumes"))   // names only, nothing is opened
             {
+                if (connected?.Contains(path) == true) continue;
+                var d = new DirectoryInfo(path);
                 if (d.Name.StartsWith('.')) continue;
                 if (d.LinkTarget == "/") { bootName = d.Name; continue; }
                 if ((d.Attributes & FileAttributes.ReparsePoint) == 0) others.Add(d.FullName);
@@ -43,6 +75,7 @@ public static class MacDisks
         }
         catch { }
         list.Add(Card("/", bootName ?? "Macintosh HD", DriveType.Fixed));
+        if (startupOnly) return list;
         foreach (var o in others)
         {
             try

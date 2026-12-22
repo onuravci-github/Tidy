@@ -18,6 +18,7 @@ public partial class MainWindow
     readonly BulkCollection<TreeRow> _rows = new();
     readonly TextBlock ScanTitle = Ui.Text("", 15, weight: FontWeight.SemiBold), ScanSummary = Ui.Text("", 13, "TextDim"), MapInfo = Ui.Text("", 12, "TextDim");
     ListBox TreeList, ExtList, BigList;
+    bool _sideBusy;
     readonly TreemapView Map = new();
     Grid _mapGrid; Control _mapPanel; GridSplitter _mapSplitter;
     string _sort = "size";
@@ -61,7 +62,7 @@ public partial class MainWindow
         var header = Ui.Grid(TreeCols, "36", (H("name", "name", false), 0, 0), (share, 1, 0), (H("size", "size", true), 2, 0), (pc, 3, 0), (H("files", "files", true), 4, 0), (H("date", "date", false), 5, 0));
         header.Margin = new Thickness(6, 0, 12, 0);
         UpdateHeaders();
-        TreeList = new ListBox { ItemsSource = _rows, SelectionMode = SelectionMode.Multiple, ItemTemplate = new FuncDataTemplate<TreeRow>((_, _) => TreeRowView(), true) };
+        TreeList = new ListBox { Focusable = true, ItemsSource = _rows, SelectionMode = SelectionMode.Multiple, ItemTemplate = new FuncDataTemplate<TreeRow>((_, _) => TreeRowView(), true) };
         TreeList.AddHandler(PointerPressedEvent, (_, e) =>
         {
             if ((e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Tag as string == "chevron") is { DataContext: TreeRow r }) { Toggle(r); e.Handled = true; }
@@ -76,11 +77,17 @@ public partial class MainWindow
         Ui.Tip(ExtList, Loc.T("ui.side.types.tip"));
         ExtList.SelectionMode = SelectionMode.Single | SelectionMode.Toggle;
         ExtList.SelectionChanged += (_, _) => { Map.HighlightExt = ExtList.SelectedItem is ExtRow r ? r.Ext : (ushort)0xFFFF; Map.Rerender(); };
-        BigList = new ListBox { SelectionMode = SelectionMode.Multiple, IsVisible = false, ItemTemplate = new FuncDataTemplate<HitRow>((_, _) => BigRowView(), true) };
-        BigList.SelectionChanged += (_, _) => { if (BigList.SelectedItem is HitRow h) { RevealInTree(h.Node); ShowNodeStatus(h.Node); } };
+        BigList = new ListBox { Focusable = true, SelectionMode = SelectionMode.Multiple, IsVisible = false, ItemTemplate = new FuncDataTemplate<HitRow>((_, _) => BigRowView(), true) };
+        BigList.SelectionChanged += (_, _) => { if (!_sideBusy && BigList.SelectedItem is HitRow h) { RevealInTree(h.Node); ShowNodeStatus(h.Node); } };
         BigList.DoubleTapped += (_, e) => { if ((e.Source as StyledElement)?.DataContext is HitRow h) Files.Open(h.Node.FullPath); };
         BigList.ContextRequested += (_, e) => OpenMenu(BigList, "big", e);
-        BigList.KeyDown += (_, e) => { if (CommonKeys(e, Selected(BigList))) e.Handled = true; };
+        BigList.AddHandler(KeyDownEvent, (_, e) =>   // before the rows see it: they take Space for selecting
+        {
+            BackToRow(BigList, e);
+            var nodes = Selected(BigList);
+            if (e.Key == Key.Enter && !Ui.Cmd(e.KeyModifiers) && nodes.Count > 0) { Files.Open(nodes[0].FullPath); e.Handled = true; }
+            else if (CommonKeys(e, nodes)) e.Handled = true;
+        }, RoutingStrategies.Tunnel);
         var tabs = new[] { Ui.Chip(null, Loc.T("ui.side.types"), "types", "tab"), Ui.Chip(null, Loc.T("ui.side.big"), "big", "tab") };
         Func<object> which = null;
         which = Ui.OneOf(tabs, "types", () => { ExtList.IsVisible = (string)which() == "types"; BigList.IsVisible = !ExtList.IsVisible; });
@@ -166,16 +173,20 @@ public partial class MainWindow
 
     void UpdateHeaders() { foreach (var (t, k) in _headers) t.Text = Loc.T("main.col." + k) + (k != _sort ? "" : k == "name" ? " ▴" : " ▾"); }
 
-    void ShowMapPlaceholder(string path)
+    void ClearAnalysis()
     {
-        _viewRoot = null;
-        ShowPage(MapView, "disk");
-        ScanTitle.Text = path; ScanSummary.Text = Loc.T("main.scan.scanning");
-        _rows.ReplaceAll(Array.Empty<TreeRow>());
+        _viewRoot = null; _rows.ReplaceAll(Array.Empty<TreeRow>());
         ExtList.ItemsSource = null; BigList.ItemsSource = null; Map.Root = null; MapInfo.Text = "";
     }
 
-    void ShowAnalysis(Node root, bool show = true)
+    void ShowMapPlaceholder(string path)
+    {
+        ClearAnalysis();
+        ShowPage(MapView, "disk");
+        ScanTitle.Text = path; ScanSummary.Text = Loc.T("main.scan.scanning");
+    }
+
+    void ShowAnalysis(Node root, bool show = true, bool focus = true)
     {
         _viewRoot = root;
         if (show) ShowPage(MapView, "disk");
@@ -186,7 +197,20 @@ public partial class MainWindow
         if (_rows.Count > 0) TreeList.SelectedIndex = 0;
         FocusMap(root);
         UpdateSideLists();
-        if (show) TreeList.Focus();
+        if (show && focus) FocusList(TreeList);
+    }
+
+    /// <summary>The disk on screen was scanned again: the same view with the new data. Open folders, selection and map stay as they were.</summary>
+    void SwapAnalysis(Node tree)
+    {
+        Node Now(Node n) => n == null ? null : n.IsSmall ? Scanner.FindPath(tree, n.Parent?.FullPath ?? "")?.Children?.FirstOrDefault(c => c.IsSmall) : Scanner.FindPath(tree, n.FullPath);
+        var root = Now(_viewRoot) ?? tree; var map = Now(Map.Root) ?? root;
+        var open = _expanded.Select(Now).Where(n => n is { IsDir: true }).ToList();
+        _viewRoot = root; ScanTitle.Text = root.FullPath; UpdateSummary();
+        _expanded.Clear(); _expanded.Add(root); _expanded.UnionWith(open);
+        RebuildRows(Now);
+        FocusMap(map);
+        UpdateSideLists();
     }
 
     void UpdateSummary()
@@ -218,15 +242,55 @@ public partial class MainWindow
         if (row.Expanded) foreach (var c in SortedChildren(n)) AddRows(list, c, depth + 1);
     }
 
-    void RebuildRows()
+    /// <summary>Fills the tree again; selection, place and keyboard stay. After a new scan, now() tells which node stands for an old one.</summary>
+    void RebuildRows(Func<Node, Node> now = null)
     {
         if (_viewRoot == null) return;
-        var selected = new HashSet<Node>(TreeList.SelectedItems.OfType<TreeRow>().Select(r => r.Node));
-        var sv = TreeList.FindDescendantOfType<ScrollViewer>(); var off = sv?.Offset ?? default;
+        now ??= n => n;
+        var selected = new HashSet<Node>(TreeList.SelectedItems.OfType<TreeRow>().Select(r => now(r.Node)));
+        var focus = FocusManager.GetFocusedElement() is ListBoxItem { DataContext: TreeRow f } ? now(f.Node) : null;
         var list = new List<TreeRow>(); AddRows(list, _viewRoot, 0);
-        _rows.ReplaceAll(list);
-        foreach (var r in _rows) if (selected.Contains(r.Node)) TreeList.SelectedItems.Add(r);
+        ReplaceRows(TreeList, () =>
+        {
+            _rows.ReplaceAll(list);
+            foreach (var r in _rows) if (selected.Contains(r.Node)) TreeList.SelectedItems.Add(r);
+        }, () => focus != null && RowOf(focus) is TreeRow r && TreeList.SelectedItems.Contains(r) ? r : null);
+    }
+
+    // ---------- the keyboard in lists ----------
+    // New rows throw the old ones away, and the keyboard focus with them. The list itself holds it meanwhile (that is why the
+    // lists are Focusable), then a row takes it back.
+
+    /// <summary>Runs a change that replaces all rows of a list, and keeps its scroll position and the keyboard.</summary>
+    void ReplaceRows(ListBox list, Action change, Func<object> focus)
+    {
+        var sv = list.FindDescendantOfType<ScrollViewer>(); var off = sv?.Offset ?? default;
+        bool had = list.IsKeyboardFocusWithin;
+        if (had) list.Focus();
+        change();
         if (sv != null) Dispatcher.UIThread.Post(() => sv.Offset = off, DispatcherPriority.Loaded);
+        if (had) FocusRowOf(list, focus, scroll: false);
+    }
+
+    /// <summary>Hands the keyboard from the list to one of its rows (the selected one if row() has none), unless the user has moved on.</summary>
+    static void FocusRowOf(ListBox list, Func<object> row, bool scroll) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!list.IsFocused || (row() ?? list.SelectedItem) is not { } r) return;
+        if (scroll) list.ScrollIntoView(r);
+        list.ContainerFromItem(r)?.Focus();
+    }, DispatcherPriority.Background);
+
+    void FocusList(ListBox list)
+    {
+        if (OverlayOpen) return;   // the card on top needs the keyboard; it is given back when it closes
+        list.Focus(); FocusRowOf(list, () => null, scroll: true);
+    }
+
+    /// <summary>The list holds the keyboard because the selected row is out of view: an arrow key goes on from that row, not from the top.</summary>
+    static void BackToRow(ListBox list, KeyEventArgs e)
+    {
+        if (!list.IsFocused || e.Key is not (Key.Up or Key.Down or Key.PageUp or Key.PageDown) || list.SelectedItem is not { } r) return;
+        list.ScrollIntoView(r); list.ContainerFromItem(r)?.Focus();
     }
 
     void Toggle(TreeRow r) { if (r.Expanded) Collapse(r); else Expand(r); }
@@ -261,13 +325,14 @@ public partial class MainWindow
         if (added) RebuildRows();
         if (RowOf(n) is not TreeRow row) return;
         TreeList.SelectedItems.Clear(); TreeList.SelectedItem = row;
-        Dispatcher.UIThread.Post(() => TreeList.ScrollIntoView(row), DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => { TreeList.ScrollIntoView(row); if (TreeList.IsKeyboardFocusWithin) TreeList.ContainerFromItem(row)?.Focus(); }, DispatcherPriority.Background);
     }
 
     Node SelectedTreeNode() => (TreeList.SelectedItem as TreeRow)?.Node;
 
     void Tree_KeyDown(object s, KeyEventArgs e)
     {
+        BackToRow(TreeList, e);
         if (TreeList.SelectedItem is not TreeRow r) return;
         if (e.Key == Key.Right && r.CanExpand && !r.Expanded) { Expand(r); FocusRow(r.Node); e.Handled = true; }
         else if (e.Key == Key.Left && r.Expanded) { Collapse(r); FocusRow(r.Node); e.Handled = true; }
@@ -301,7 +366,16 @@ public partial class MainWindow
         var res = await Task.Run(() => SideLists.Collect(root));
         if (_viewRoot != root) return;
         ExtList.ItemsSource = SideLists.ExtRows(res);
-        BigList.ItemsSource = res.big.Select(n => HitRow.From(n)).ToList();
+        var big = res.big.Select(n => HitRow.From(n)).ToList();
+        var selected = BigList.SelectedItems.OfType<HitRow>().Select(h => h.Node).ToHashSet();
+        var focus = FocusManager.GetFocusedElement() is ListBoxItem { DataContext: HitRow f } ? f.Node : null;
+        _sideBusy = true;   // putting the selection back must not move the tree
+        try
+        {
+            ReplaceRows(BigList, () => { BigList.ItemsSource = big; foreach (var h in big) if (selected.Contains(h.Node)) BigList.SelectedItems.Add(h); },
+                () => big.FirstOrDefault(h => h.Node == focus));
+        }
+        finally { _sideBusy = false; }
         Map.HighlightExt = 0xFFFF; Map.Rerender();
         foreach (var r in _rows) r.Refresh();
     }

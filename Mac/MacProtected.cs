@@ -27,10 +27,40 @@ public static class Protected
         ".ssh", ".gnupg", ".config", ".Trash",
     }.Select(r => Path.Combine(Home, r.Replace('/', Sep))).Append(Norm(AppContext.BaseDirectory)).ToArray();
 
-    /// <summary>Folders that can't be deleted or cleaned wholesale themselves; single places below them may be.</summary>
-    static readonly string[] Exact = SystemFolders.Concat(new[] { "/Users", "/Volumes", "/private/var", "/private/tmp", "/private/etc", "/private/var/folders", Home })
-        .Concat(new[] { "Library", "Library/Caches", "Library/Logs", "Library/Containers", "Library/Application Support", "Library/Preferences", "Library/Developer", "Library/LaunchAgents" }
-            .Select(r => Path.Combine(Home, r.Replace('/', Sep)))).ToArray();
+    /// <summary>
+    /// Folders that can't be deleted, moved or cleaned wholesale themselves, not even to the Trash; single places below them may be.
+    /// Not everything from Roots: a Steam folder, for example, is something a user may want to get rid of.
+    /// </summary>
+    static readonly string[] Exact = SystemFolders.Concat(new[] { "/Library/Caches", "/Users", "/Volumes", "/private/var", "/private/tmp", "/private/etc", "/private/var/folders", Home })
+        .Concat(new[]
+        {
+            "Library", "Library/Caches", "Library/Logs", "Library/Containers", "Library/Application Support", "Library/Preferences", "Library/Developer", "Library/LaunchAgents",
+            "Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public", "Applications",
+            "Library/Mobile Documents", "Library/Mobile Documents/com~apple~CloudDocs/Desktop", "Library/Mobile Documents/com~apple~CloudDocs/Documents", "Library/CloudStorage",
+            "Library/Keychains", "Library/Mail", "Library/Messages", "Library/Photos", "Library/Group Containers", "Library/Calendars", "Library/Contacts", "Library/Notes", "Library/Reminders",
+            "Library/Safari", "Library/Accounts", "Library/Application Support/AddressBook", ".ssh", ".gnupg",
+        }.Select(r => Path.Combine(Home, r.Replace('/', Sep)))).ToArray();
+
+    // iCloud Drive with the folder of each app, and the folder of each cloud service: deleting one empties it on every device
+    static readonly string Mobile = Path.Combine(Home, "Library", "Mobile Documents"), CloudStorage = Path.Combine(Home, "Library", "CloudStorage");
+    static readonly string[] CloudNames = { "OneDrive", "Dropbox", "Google Drive" };   // in the user folder: "Dropbox", "Dropbox (Personal)", "OneDrive - Work"
+
+    static bool IsCloudRoot(string p)
+    {
+        var dir = Path.GetDirectoryName(p); var name = Path.GetFileName(p);
+        if (string.IsNullOrEmpty(dir)) return false;
+        if (dir.Equals(Home, Ci)) return CloudNames.Any(n => name.Equals(n, Ci) || name.StartsWith(n + " (", Ci) || name.StartsWith(n + " - ", Ci));
+        return dir.Equals(Mobile, Ci) || dir.Equals(CloudStorage, Ci);
+    }
+
+    /// <summary>Does this item live in iCloud Drive or another cloud folder? Deleting it there deletes it on all devices.</summary>
+    public static bool IsCloud(string path)
+    {
+        var p = Norm(path);
+        if (Under(p, Mobile) || Under(p, CloudStorage)) return true;
+        for (var d = p; !string.IsNullOrEmpty(d); d = Path.GetDirectoryName(d)) if (IsCloudRoot(d)) return true;
+        return MacNative.IsInCloud(p);
+    }
 
     // macOS disks ignore upper/lower case by default, so the comparison does too (the careful direction)
     const StringComparison Ci = StringComparison.OrdinalIgnoreCase;
@@ -53,11 +83,18 @@ public static class Protected
 
     public static bool IsUserArea(string path) { var p = Norm(path); return Roots.Any(r => Under(p, r)); }
 
+    /// <summary>macOS itself, whole disks, and the user's main and cloud folders as a whole.</summary>
     public static bool IsSystemRoot(string path)
     {
         var p = Norm(path);
-        return IsDriveRoot(p) || Exact.Any(r => p.Equals(r, Ci)) || Under(p, "/System") || Under(p, "/usr") || Under(p, "/bin") || Under(p, "/sbin");
+        if (Whole(p)) return true;
+        // the same folder reached through a link ("/Volumes/Macintosh HD/Users/x/Documents") is the same folder
+        var real = MacNative.RealPath(p);
+        return real != p && Whole(real);
     }
+
+    static bool Whole(string p) =>
+        IsDriveRoot(p) || Exact.Any(r => p.Equals(r, Ci)) || Under(p, "/System") || Under(p, "/usr") || Under(p, "/bin") || Under(p, "/sbin") || IsCloudRoot(p);
 
     public static bool ContainsUserArea(string dir) { var p = Norm(dir) + Sep; return Roots.Any(r => (r + Sep).StartsWith(p, Ci)); }
 

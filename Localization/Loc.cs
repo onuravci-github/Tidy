@@ -2,7 +2,6 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
-using System.Windows.Markup;
 
 namespace Tidy;
 
@@ -43,11 +42,20 @@ public static class Loc
 
     static Dictionary<string, string> Load(string lang)
     {
-        var d = new Dictionary<string, string>(StringComparer.Ordinal);
+        var d = new Dictionary<string, string>();
+        ReadInto(d, $"Tidy.Strings.{lang}.txt");
+#if MAC
+        ReadInto(d, $"Tidy.Strings.mac.{lang}.txt");   // Finder, Trash, ⌘… instead of the Windows words
+#endif
+        return d;
+    }
+
+    static void ReadInto(Dictionary<string, string> d, string resource)
+    {
         try
         {
-            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream($"Tidy.Strings.{lang}.txt");
-            if (s == null) return d;
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource);
+            if (s == null) return;
             using var r = new StreamReader(s, Encoding.UTF8);
             string line;
             while ((line = r.ReadLine()) != null)
@@ -59,7 +67,6 @@ public static class Loc
             }
         }
         catch { }
-        return d;
     }
 
     static string Unescape(string v)

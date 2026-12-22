@@ -551,9 +551,14 @@ public sealed class SearchIndex
                 if (similar > 0) total = Math.Max(t2, r.Count); // the second pass also includes the exact matches
             }
         }
+#if MAC
+        return r;
+#else
         return ResolveRecentLinks(r);
+#endif
     }
 
+#if !MAC
     // ---------- Windows "Recent" shortcuts ----------
 
     internal static string RecentDir = (Environment.GetFolderPath(Environment.SpecialFolder.Recent) ?? "").TrimEnd('\\') + "\\";
@@ -604,6 +609,7 @@ public sealed class SearchIndex
         }
         return result;
     }
+#endif
 
     List<SearchHit> QueryCore(SearchQuery q, int limit, bool[] fuzzyTok, int[] tokHits, out int total)
     {

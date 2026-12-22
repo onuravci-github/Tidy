@@ -1,0 +1,48 @@
+# Builds the Mac version on a real Mac, tests it there and keeps the packages. Started by hand (or by pushing the mac branch).
+name: Mac
+on:
+  workflow_dispatch:
+  push:
+    branches: [mac]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet build Mac/Tidy.Mac.csproj -c Release -p:SelfTest=true -o test-app -nologo
+      - name: Engine tests
+        run: CREAPS_LANG=en CREAPS_DATA_DIR=$RUNNER_TEMP/d1 ./test-app/Tidy --enginetest=$RUNNER_TEMP/engine
+      - name: Pictures of every screen
+        if: always()
+        run: |
+          export TIDY_DEMO=$RUNNER_TEMP/demo TIDY_HOME=$RUNNER_TEMP/demo/Users/deniz CREAPS_LANG=tr CREAPS_DATA_DIR=$RUNNER_TEMP/d2
+          ./test-app/Tidy --makedemo=$TIDY_DEMO && ./test-app/Tidy --shots=$RUNNER_TEMP/shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: "${{ runner.temp }}/shots" }
+  package:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: bash Mac/package.sh "$RUNNER_TEMP/out"
+      - name: The packed app opens and stays open
+        run: |
+          mkdir -p ~/Applications "$RUNNER_TEMP/x" && ditto -x -k "$RUNNER_TEMP"/out/Tidy-*-arm64.zip ~/Applications
+          open ~/Applications/Tidy.app && sleep 25
+          pgrep -fl Tidy.app/Contents/MacOS/Tidy
+          screencapture -x "$RUNNER_TEMP/x/desktop.png" || true
+          cat ~/Library/Application\ Support/Creaps/Tidy/error.log 2>/dev/null || echo "no errors logged"
+          ps -o rss=,command= -p $(pgrep -f Tidy.app/Contents/MacOS/Tidy | head -1)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: desktop, path: "${{ runner.temp }}/x" }
+      - uses: actions/upload-artifact@v4
+        with: { name: Tidy-Mac, path: "${{ runner.temp }}/out" }

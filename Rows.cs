@@ -1,8 +1,15 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+#if MAC
+using Avalonia;
+using Avalonia.Media;
+using Brush = Avalonia.Media.IBrush;
+using ImageSource = Avalonia.Media.IImage;
+#else
 using System.Windows;
 using System.Windows.Media;
+#endif
 
 namespace Tidy;
 
@@ -43,8 +50,17 @@ public static class Palette
     public static SolidColorBrush Brush(uint argb) => _brushes.GetOrAdd(argb, static c =>
     {
         var b = new SolidColorBrush(Color.FromArgb((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c));
-        b.Freeze(); return b;
+#if !MAC
+        b.Freeze();
+#endif
+        return b;
     });
+    /// <summary>A theme colour by name ("Text", "TextFaint"…).</summary>
+#if MAC
+    public static Brush Theme(string key) => Ui.Res(key);
+#else
+    public static Brush Theme(string key) => (Brush)Application.Current.FindResource(key);
+#endif
     public static SolidColorBrush Soft(uint argb) => Brush((argb & 0x00FFFFFF) | 0x2A000000);
 
     /// <summary>Extension id → colour (the 12 types taking the most space get a colour).</summary>
@@ -64,7 +80,7 @@ public sealed class TreeRow : Bindable
     public string Chevron => CanExpand ? (Expanded ? "\uE70D" : "\uE76C") : "";
     public string Icon => Node.IsRoot ? "\uEDA2" : Node.IsDir ? (Expanded ? "\uE838" : "\uE8B7") : Node.IsSmall ? "\uE8FD" : Kinds.Glyph(Kinds.Of(Node));
     public Brush IconBrush => Palette.Brush(Node.IsDir ? Palette.Folder : Node.IsSmall ? Palette.Other : Palette.Of(Node));
-    public Brush NameBrush => (Node.Flags & NodeFlags.Reparse) != 0 || Node.IsSmall ? (Brush)Application.Current.FindResource("TextFaint") : (Brush)Application.Current.FindResource("Text");
+    public Brush NameBrush => (Node.Flags & NodeFlags.Reparse) != 0 || Node.IsSmall ? Palette.Theme("TextFaint") : Palette.Theme("Text");
     public string Name => (Node.Flags & NodeFlags.Reparse) != 0 ? Loc.F("rows.link", Node.Name) : Node.DisplayName;
     double Frac => Depth == 0 || Node.Parent == null || Node.Parent.Size <= 0 ? 1 : (double)Node.Size / Node.Parent.Size;
     public double BarWidth => Math.Max(Node.Size > 0 ? 2 : 0, Frac * 114);
@@ -73,7 +89,11 @@ public sealed class TreeRow : Bindable
     public string PctText => Depth == 0 ? "" : Fmt.Pct(Frac);
     public string FilesText => Node.IsDir ? Fmt.Count(Node.Files) : "";
     public string DateText => Fmt.Date(Node.LastWrite);
+#if MAC
+    public bool DeniedVis => (Node.Flags & NodeFlags.Denied) != 0;
+#else
     public Visibility DeniedVis => (Node.Flags & NodeFlags.Denied) != 0 ? Visibility.Visible : Visibility.Collapsed;
+#endif
     public void Refresh() => Raise();
 }
 
@@ -89,7 +109,11 @@ public sealed class HitRow : Bindable
     ImageSource _appIcon;
     /// <summary>For a file without a thumbnail, the Windows icon of the program that opens it.</summary>
     public ImageSource AppIcon { get => _appIcon; set { _appIcon = value; Raise(nameof(AppIcon)); Raise(nameof(GlyphVisibility)); } }
-    public System.Windows.Visibility GlyphVisibility => _appIcon == null ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+#if MAC
+    public bool GlyphVisibility => _appIcon == null;
+#else
+    public Visibility GlyphVisibility => _appIcon == null ? Visibility.Visible : Visibility.Collapsed;
+#endif
     public int Score;
     public string Name { get; set; }
     public string Pre { get; set; } = "";
@@ -188,7 +212,7 @@ public sealed class DriveCard : Bindable
     public string PctText => Total > 0 ? Loc.F("rows.pct", Frac * 100) : "";
     public double BarWidth => Total <= 0 ? 0 : 262.0 * Used / Total;
     public Brush BarBrush => Palette.Brush(Full ? 0xFFFF5C6C : 0xFF7B6CFF);
-    public Brush PctBrush => Full ? Palette.Brush(0xFFFF5C6C) : (Brush)Application.Current.FindResource("Text");
+    public Brush PctBrush => Full ? Palette.Brush(0xFFFF5C6C) : Palette.Theme("Text");
     public string UsedText => Total > 0 ? Loc.F("rows.drive.used", Fmt.Size(Used)) : "";
     public string FreeText => Total > 0 ? Loc.F("rows.drive.free", Fmt.Size(Free)) : "";
 

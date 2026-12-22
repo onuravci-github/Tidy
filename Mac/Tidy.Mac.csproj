@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tidy for macOS (Avalonia). The scanner, search, settings and texts are the same files the Windows app compiles. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Tidy</AssemblyName>
+    <RootNamespace>Tidy</RootNamespace>
+    <Product>Tidy</Product>
+    <Company>Creaps</Company>
+    <Authors>Onur AVCI</Authors>
+    <Copyright>© 2026 Onur AVCI</Copyright>
+    <!-- one version number for both systems: taken from the Windows project -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../Tidy.csproj')), '(?&lt;=&lt;Version&gt;)[^&lt;]+').Value)</Version>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DefineConstants>$(DefineConstants);MAC</DefineConstants>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+  </ItemGroup>
+
+  <!-- shared with Windows -->
+  <ItemGroup>
+    <Compile Include="..\Model.cs;..\Search.cs;..\Settings.cs;..\AppPaths.cs;..\LegacyNames.cs;..\UpdateCheck.cs;..\Rows.cs;..\SideLists.cs;..\TreemapCore.cs;..\MainWindow.LiveCore.cs" LinkBase="Shared" />
+    <Compile Include="..\Localization\Loc.cs;..\Care\SafeDelete.cs;..\Care\ChangeLog.cs;..\Care\DuplicatesEngine.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="Strings.mac.en.txt" LogicalName="Tidy.Strings.mac.en.txt" WithCulture="false" />
+    <EmbeddedResource Include="Strings.mac.tr.txt" LogicalName="Tidy.Strings.mac.tr.txt" WithCulture="false" />
+    <AvaloniaResource Include="..\Assets\Tidy-512.png" Link="Assets\Tidy-512.png" />
+    <AvaloniaResource Include="menubar.png" Link="Assets\menubar.png" />
+    <EmbeddedResource Include="..\Localization\Strings.en.txt" LogicalName="Tidy.Strings.en.txt" WithCulture="false" />
+    <EmbeddedResource Include="..\Localization\Strings.tr.txt" LogicalName="Tidy.Strings.tr.txt" WithCulture="false" />
+  </ItemGroup>
+
+  <!-- self-tests: only with -p:SelfTest=true, never in a release -->
+  <PropertyGroup Condition="'$(SelfTest)' == 'true'"><DefineConstants>$(DefineConstants);LOCAL_TESTS</DefineConstants></PropertyGroup>
+  <ItemGroup Condition="'$(SelfTest)' == 'true'"><PackageReference Include="Avalonia.Headless" Version="12.2.2" /></ItemGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
+</Project>

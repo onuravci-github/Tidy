@@ -195,6 +195,10 @@ public static partial class DuplicatesEngine
         "Development", "repos", "source", "src",
     };
 
+#if MAC
+    static readonly HashSet<string> MacExcludedNames = new(StringComparer.OrdinalIgnoreCase) { "Library", "System", "Applications", "Developer", "private", "usr", "opt", "cores" };
+#endif
+
     /// <summary>
     /// Extensions that are never offered as duplicates even though their kind counts as image/video/audio/archive: virtual disks,
     /// system images and project files (they reference other files by path, so their location matters).
@@ -227,12 +231,33 @@ public static partial class DuplicatesEngine
     };
     static readonly HashSet<string> MarkerDirs = new(StringComparer.OrdinalIgnoreCase) { ".git", ".svn", ".hg", "node_modules", ".vs", ".idea" };
 
+    static readonly char Sep = System.IO.Path.DirectorySeparatorChar;
+
+#if MAC
+    /// <summary>macOS packages look like one file in Finder but are folders (apps, photo libraries, projects): never looked into.</summary>
+    static readonly string[] PackageExts =
+    {
+        ".app", ".bundle", ".framework", ".plugin", ".kext", ".photoslibrary", ".photolibrary", ".musiclibrary", ".tvlibrary", ".imovielibrary",
+        ".fcpbundle", ".logicx", ".band", ".xcodeproj", ".xcworkspace", ".sparsebundle", ".backupbundle", ".lrdata", ".lrlibrary", ".rtfd", ".pages", ".numbers", ".key",
+    };
+#endif
+
+    /// <summary>A folder that is never entered because of its name.</summary>
+    static bool ExcludedName(string name)
+    {
+#if MAC
+        if (MacExcludedNames.Contains(name)) return true;
+        foreach (var e in PackageExts) if (name.EndsWith(e, StringComparison.OrdinalIgnoreCase)) return true;
+#endif
+        return ExcludedNames.Contains(name) || Scanner.IsNoiseName(name);
+    }
+
     static string F(Environment.SpecialFolder f) { try { var p = Environment.GetFolderPath(f); return string.IsNullOrEmpty(p) ? null : p; } catch { return null; } }
 
     static string Norm(string p)
     {
         try { p = System.IO.Path.GetFullPath(p); } catch { }
-        return p.Length > 3 ? p.TrimEnd('\\') : p;
+        return Protected.IsDriveRoot(p) ? p : p.TrimEnd(Sep);
     }
 
     /// <summary>Folders that are never entered on the real system.</summary>
@@ -240,6 +265,10 @@ public static partial class DuplicatesEngine
     {
         var l = new List<string>();
         void A(string p) { if (!string.IsNullOrWhiteSpace(p)) l.Add(Norm(p)); }
+#if MAC
+        foreach (var p in Protected.SystemFolders) A(p);
+        A(System.IO.Path.Combine(F(Environment.SpecialFolder.UserProfile) ?? "/", "Library"));
+#endif
         A(F(Environment.SpecialFolder.Windows));
         A(F(Environment.SpecialFolder.ProgramFiles));
         A(F(Environment.SpecialFolder.ProgramFilesX86));
@@ -274,7 +303,7 @@ public static partial class DuplicatesEngine
 
     static bool IsUnder(string path, string root) =>
         path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith(root.EndsWith('\\') ? root : root + "\\", StringComparison.OrdinalIgnoreCase);
+        path.StartsWith(root.EndsWith(Sep) ? root : root + Sep, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Is this path in an excluded place? (below one of the excluded folders, in a game library, or with an excluded folder name on its path)
@@ -285,18 +314,18 @@ public static partial class DuplicatesEngine
         var p = Norm(path);
         foreach (var r in opt.ExcludedDirs ?? DefaultExcludedDirs()) if (IsUnder(p, r)) return true;
         if (opt.CheckGameLibraries && GameLibraries.Contains(p)) return true;
-        var parts = p.Split('\\');
+        var parts = p.Split(Sep);
         int start = 1;                                // skip the drive letter
         if (opt.ScanRoots != null)
             foreach (var r in opt.ScanRoots)
             {
                 var rn = Norm(r);
-                if (IsUnder(p, rn)) { start = Math.Max(start, rn.TrimEnd('\\').Split('\\').Length); break; }
+                if (IsUnder(p, rn)) { start = Math.Max(start, rn.TrimEnd(Sep).Split(Sep).Length); break; }
             }
         for (int i = start; i < parts.Length - 1; i++) // every folder, excluding the file name
         {
             var s = parts[i];
-            if (ExcludedNames.Contains(s) || Scanner.IsNoiseName(s)) return true;
+            if (ExcludedName(s)) return true;
         }
         return false;
     }
@@ -309,9 +338,13 @@ public static partial class DuplicatesEngine
     {
         try
         {
+#if MAC
+            return MacNative.HasTrash(path);
+#else
             var root = System.IO.Path.GetPathRoot(path);
             if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\")) return false;
             return new DriveInfo(root).DriveType == DriveType.Fixed;
+#endif
         }
         catch { return false; }
     }
@@ -350,7 +383,7 @@ public static partial class DuplicatesEngine
             string fp = Norm(filePath), dir;
             try { dir = System.IO.Path.GetDirectoryName(fp); } catch { return true; }
             string stop = _scanRoots?.FirstOrDefault(r => IsUnder(fp, r));
-            while (!string.IsNullOrEmpty(dir) && dir.Length > 3)
+            while (!string.IsNullOrEmpty(dir) && !Protected.IsDriveRoot(dir))
             {
                 if (!_homes.Contains(dir) && _cache.GetOrAdd(dir, IsMarked)) return true;
                 if (stop != null && dir.Equals(stop, StringComparison.OrdinalIgnoreCase)) break;
@@ -416,7 +449,7 @@ public static partial class DuplicatesEngine
                 if (ch == null) continue;
 
                 // a program/game folder? (contains an .exe or .dll directly) → its whole subtree is skipped
-                bool home = path.Length <= 3 || homes.Contains(path);
+                bool home = Protected.IsDriveRoot(path) || homes.Contains(path);
                 if (!home)
                 {
                     bool bin = false;
@@ -430,8 +463,8 @@ public static partial class DuplicatesEngine
                     if (c.IsDir)
                     {
                         if ((c.Flags & (NodeFlags.Noise | NodeFlags.Reparse)) != 0) continue;
-                        if (ExcludedNames.Contains(c.Name) || Scanner.IsNoiseName(c.Name)) continue;
-                        var cp = path.EndsWith('\\') ? path + c.Name : path + "\\" + c.Name;
+                        if (ExcludedName(c.Name)) continue;
+                        var cp = path.EndsWith(Sep) ? path + c.Name : path + Sep + c.Name;
                         if (excluded.Contains(cp)) continue;
                         st.Push((c, cp));
                         continue;
@@ -441,7 +474,7 @@ public static partial class DuplicatesEngine
                     var k = Kinds.Of(c);
                     if (!opt.Accepts(k)) continue;
                     // the name can't be a shortcut/link; anyway, things like .lnk/.url are of kind "Program", which is off by default
-                    var fp = path.EndsWith('\\') ? path + c.Name : path + "\\" + c.Name;
+                    var fp = path.EndsWith(Sep) ? path + c.Name : path + Sep + c.Name;
                     if (!seenPaths.Add(fp)) continue;
                     list.Add(new Candidate(fp, c.Size, c.LastWrite, k));
                 }
@@ -623,6 +656,9 @@ public static partial class DuplicatesEngine
         catch (UnauthorizedAccessException) { return OpenResult.Denied; }
         catch { return OpenResult.Unreadable; }
         if ((a & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return OpenResult.Unreadable;
+#if MAC
+        if (MacNative.IsCloudOnly(path)) return OpenResult.Cloud;
+#endif
         if (((int)a & CloudMask) != 0) return OpenResult.Cloud;
         // hidden/system files (e.g. Windows' folder picture folder.jpg, AlbumArt*.jpg) are invisible to the user and tied to their location
         if ((a & (FileAttributes.Hidden | FileAttributes.System)) != 0) return OpenResult.Hidden;
@@ -679,6 +715,9 @@ public static partial class DuplicatesEngine
         finally { ArrayPool<byte>.Shared.Return(buf); }
     }
 
+#if MAC
+    static bool GetInfo(SafeFileHandle h, out (uint vol, ulong id, DateTime created) info) => MacNative.FileId(h, out info);
+#else
     [StructLayout(LayoutKind.Sequential)]
     struct BY_HANDLE_FILE_INFORMATION
     {
@@ -704,6 +743,7 @@ public static partial class DuplicatesEngine
         }
         catch { return false; }
     }
+#endif
 
     /// <summary>A file's current full hash and identity (for re-checking before deletion). hash is null if it can't be read.</summary>
     static (string hash, uint vol, ulong id, string why) Rehash(string path, long expectedSize, DupProgress p, CancellationToken ct)

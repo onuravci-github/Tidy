@@ -63,8 +63,9 @@ public class Node
             var parts = new string[depth + 1]; int i = depth;
             for (var n = this; n != null; n = n.Parent) parts[i--] = n.Name;
             var root = parts[0];
-            var rest = string.Join('\\', parts, 1, depth);
-            return root.EndsWith('\\') ? root + rest : root + "\\" + rest;
+            char sep = Path.DirectorySeparatorChar;   // '\\' on Windows, '/' on macOS
+            var rest = string.Join(sep, parts, 1, depth);
+            return root.EndsWith(sep) ? root + rest : root + sep + rest;
         }
     }
 
@@ -151,6 +152,9 @@ public sealed class Scanner
     public static readonly HashSet<string> NoiseNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "windows", "$recycle.bin", "system volume information", "$winreagent", "config.msi", "winsxs", "node_modules", ".git", "__pycache__",
+#if MAC
+        "system", "library", "private", "usr", "bin", "sbin", "opt", "cores", "deriveddata",
+#endif
         "$windows.~bt", "$windows.~ws", "msocache", "package cache", "installer", "temp", "cache", "caches", "obj", ".vs", "servicing", "driverstore", "appdata", "packagecache", "shadercache",
     };
 
@@ -214,6 +218,24 @@ public sealed class Scanner
     /// <summary>Releases the name table (the names stay shared in the nodes).</summary>
     public static void ReleaseNamePool() { lock (NamePoolLock) NamePool = null; }
 
+    /// <summary>
+    /// Folders that are listed but not entered (full path). Null on Windows; on macOS other volumes and the system's
+    /// second view of the same disk (/System/Volumes) are left out, otherwise everything would be counted twice.
+    /// </summary>
+    public static Func<string, bool> SkipDir;
+
+    /// <summary>
+    /// The space a file really takes (path, its length → bytes). Null on Windows; on macOS virtual disks and cloud-only files
+    /// claim far more than they use. Asked only for files of 1 MB and up.
+    /// </summary>
+    public static Func<string, long, long> DiskSize;
+
+    static long LengthOf(ref FileSystemEntry e)
+    {
+        long len = e.Length;
+        return DiskSize != null && len >= 1 << 20 ? DiskSize(e.ToFullPath(), len) : len;
+    }
+
     public long Bytes, FileCount, DirCount, Denied;
     public volatile string Current = "";
 
@@ -230,7 +252,7 @@ public sealed class Scanner
     public static string NormalizeRoot(string path)
     {
         path = Path.GetFullPath(path);
-        if (path.Length > 3) path = path.TrimEnd('\\');
+        if (path.Length > (OperatingSystem.IsWindows() ? 3 : 1)) path = path.TrimEnd(Path.DirectorySeparatorChar);
         return path;
     }
 
@@ -310,7 +332,7 @@ public sealed class Scanner
             {
                 long lw = 0; try { lw = Node.RoundTime(e.LastWriteTimeUtc.UtcTicks); } catch { }
                 bool dir = e.IsDirectory;
-                return new DirEntry(e.FileName.ToString(), dir, dir && (e.Attributes & FileAttributes.ReparsePoint) != 0, dir ? 0 : e.Length, lw);
+                return new DirEntry(e.FileName.ToString(), dir, dir && (e.Attributes & FileAttributes.ReparsePoint) != 0, dir ? 0 : LengthOf(ref e), lw);
             }, Opts);
             return en.ToList();
         }
@@ -329,10 +351,11 @@ public sealed class Scanner
         {
             var en = new FileSystemEnumerable<Node>(path, (ref FileSystemEntry e) =>
             {
-                if (!e.IsDirectory && limit > 0 && e.Length < limit && !KeepSmall(e.FileName, noise))
+                long len = e.IsDirectory ? 0 : LengthOf(ref e);
+                if (!e.IsDirectory && limit > 0 && len < limit && !KeepSmall(e.FileName, noise))
                 {
                     // small file: don't create a node, add it to the folder's total
-                    smallBytes += e.Length; smallCount++;
+                    smallBytes += len; smallCount++;
                     try { long lw = e.LastWriteTimeUtc.UtcTicks; if (lw > smallLw && lw < FutureLimit) smallLw = lw; } catch { }
                     return null;
                 }
@@ -348,7 +371,7 @@ public sealed class Scanner
                 }
                 else
                 {
-                    n.Size = e.Length;
+                    n.Size = len;
                 }
                 return n;
             }, Opts);
@@ -360,7 +383,11 @@ public sealed class Scanner
                 {
                     Interlocked.Increment(ref DirCount);
                     if ((n.Flags & NodeFlags.Reparse) == 0)
-                        (subs ??= new()).Add((n, Path.Join(path, n.Name)));
+                    {
+                        var full = Path.Join(path, n.Name);
+                        if (SkipDir != null && SkipDir(full)) n.Flags |= NodeFlags.Reparse;
+                        else (subs ??= new()).Add((n, full));
+                    }
                 }
                 else
                 {
@@ -487,10 +514,10 @@ public sealed class Scanner
     {
         string rp = root.FullPath;
         if (!path.StartsWith(rp, StringComparison.OrdinalIgnoreCase)) return null;
-        var rest = path.Substring(rp.Length).Trim('\\');
+        var rest = path.Substring(rp.Length).Trim(Path.DirectorySeparatorChar);
         if (rest.Length == 0) return root;
         var n = root;
-        foreach (var part in rest.Split('\\'))
+        foreach (var part in rest.Split(Path.DirectorySeparatorChar))
         {
             if (n.Children == null) return null;
             Node next = null;

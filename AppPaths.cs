@@ -34,7 +34,11 @@ public static class AppPaths
         else
         {
             Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Creaps", Name);
+#if MAC
+            Cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches", AppPaths.Id);
+#else
             Cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Creaps", Name);
+#endif
         }
     }
 

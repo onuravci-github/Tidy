@@ -17,6 +17,8 @@
 !/Installer/
 !/Assets/
 !/docs/
+!/Mac/
+!/.github/
 
 # Inside the allowed folders: source files only
 /Care/*
@@ -30,6 +32,16 @@
 !/Assets/*.png
 /docs/*
 !/docs/*.png
+# macOS version: source, layout, icon and packaging files
+/Mac/*
+!/Mac/*.cs
+!/Mac/*.axaml
+!/Mac/*.csproj
+!/Mac/*.plist
+!/Mac/*.sh
+!/Mac/*.txt
+!/Mac/*.icns
+!/Mac/*.png
 
 # Never commit these, even where the allowlist above lets a file type in
 # (backup copies, duplicates, binaries, archives, temp files, user data dropped by runs)

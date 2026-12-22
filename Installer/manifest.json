@@ -1,7 +1,7 @@
 {
   "id": "Creaps.Tidy",
   "name": "Tidy",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "exe": "Tidy.exe",
   "description": {
     "en": "Disk map, instant file search and safe PC care.",

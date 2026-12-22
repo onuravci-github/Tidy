@@ -162,12 +162,11 @@ public sealed class QuickSearchWindow : Window
         stack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        stack.Children.Add(_results);
-        Grid.SetRow(_typeChips, 1); stack.Children.Add(_typeChips);
-        // the pinned column spans the results and chip rows, so it still continues straight up from the box row
-        Grid.SetColumn(_pinV, 1); Grid.SetRowSpan(_pinV, 2); stack.Children.Add(_pinV);
-        Grid.SetRow(boxRow, 2); Grid.SetColumnSpan(boxRow, 2); stack.Children.Add(boxRow);
+        // Results and chips are one cell, and the pinned column stands beside it, continuing straight up from the box row.
+        // As two rows with the column across both, WPF gave half of the column's height to the chip row: a gap that grew with every pin.
+        stack.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Children = { _results, _typeChips } });
+        Grid.SetColumn(_pinV, 1); stack.Children.Add(_pinV);
+        Grid.SetRow(boxRow, 1); Grid.SetColumnSpan(boxRow, 2); stack.Children.Add(boxRow);
         stack.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.55, Color = Colors.Black };
         Content = stack;
 

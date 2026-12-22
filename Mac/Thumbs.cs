@@ -7,8 +7,8 @@ public sealed record Pic(Bitmap Image, bool IsIcon);
 
 /// <summary>
 /// Pictures for the search results, made in the background; the newest request comes first. Picture files are read inside this
-/// process; films and documents are drawn by Quick Look, icons by the Finder's icon service. Each has threads of its own, so a
-/// service that doesn't answer never holds up the others; for an app its own icon file is the substitute, for the rest the drawn icon.
+/// process; films and documents are drawn by Quick Look, the icon of an app comes from its own file, other icons from the Finder's
+/// icon service. Each has threads of its own, so a service that doesn't answer never holds up the others; the drawn icon stays then.
 /// Files that are only in iCloud are never downloaded for this. Used from the UI thread only, so nothing here needs a lock.
 /// </summary>
 public static class Thumbs
@@ -21,7 +21,7 @@ public static class Thumbs
 
     sealed class Job { public string Key, Path, Ext; public long Size; public bool Item, Picture; public int Px; public readonly List<Action<Pic>> Done = new(); public readonly List<Action> Nothing = new(); }
 
-    static readonly Worker Files_ = new("files", 4000), Icons_ = new("file icons", 4000);
+    static readonly Worker Files_ = new("files", 4000), Icons_ = new("file icons", 4000, spares: 1);
     static readonly Worker[] Images_ = { new("pictures 1", 8000), new("pictures 2", 8000) }; static int _turn;
     static Worker Reader => Images_[_turn++ & 1] is { Healthy: true } w ? w : Images_[_turn & 1];
     static readonly LinkedList<Job> Queue = new(); static readonly Dictionary<string, Job> Waiting = new();
@@ -145,17 +145,15 @@ public static class Thumbs
         return await FinderIcon(j) is { } icon ? new Pic(icon, true) : null;
     }
 
-    /// <summary>The icon Finder shows. When its service has just failed to answer, an app's own file comes first.</summary>
+    /// <summary>
+    /// An app's own icon file first: nearly every app has one, and it needs no service. Finder's icons are for the rest; once a question
+    /// stays without an answer, the whole process gets none any more, so the others are not kept waiting for one.
+    /// </summary>
     static async Task<Bitmap> FinderIcon(Job j)
     {
-        int px = Math.Min(j.Px, 256); bool app = j.Item && IsApp(j.Path);
-        Task<Bitmap> Own() => Files_.Ask(() => AppIconFile.Read(j.Path, px), null, 4000);
-        if (app && !Icons_.Healthy && await Own() is { } own) return own;
-        var icon = await Icons_.Ask(() => MacNative.FinderIcon(j.Item ? j.Path : null, j.Ext, px), null, 4000);
-        if (icon == null && app) icon = await Own();
-        // Quick Look takes its icons from the same service: only asked while that one answers
-        if (icon == null && j.Item && Icons_.Healthy) icon = await MacNative.QuickLookPicture(j.Path, px, icon: true);
-        return icon;
+        int px = Math.Min(j.Px, 256);
+        if (j.Item && IsApp(j.Path) && await Files_.Ask(() => AppIconFile.Read(j.Path, px), null, 4000) is { } own) return own;
+        return await Icons_.Ask(() => MacNative.FinderIcon(j.Item ? j.Path : null, j.Ext, px), null, 4000);
     }
 
     /// <summary>Gives the memory back when no window shows pictures any more.</summary>

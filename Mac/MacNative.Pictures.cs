@@ -89,9 +89,9 @@ public static partial class MacNative
     /// <summary>
     /// What Quick Look draws for a file: a film frame, the first page… Null when it has only an icon. macOS works in another process and
     /// answers when it is ready, or never: after a few questions without an answer Quick Look is left alone for some minutes.
-    /// With <paramref name="icon"/> it gives the file's icon instead.
+    /// Never asked for icons: it takes them from the same service as Finder, and one that doesn't answer blocks its previews too.
     /// </summary>
-    public static async Task<Bitmap> QuickLookPicture(string path, int px, bool icon = false)
+    public static async Task<Bitmap> QuickLookPicture(string path, int px)
     {
         if (!Mac) return null;
         if (Volatile.Read(ref _lookMisses) >= LookTries)
@@ -102,7 +102,7 @@ public static partial class MacNative
         }
         // the calls themselves run on a thread of their own, because the first one has to reach the service
         var done = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var request = await Looks.Ask(() => Img.Load("QuickLookThumbnailing") ? StartQuickLook(path, px, icon, done) : IntPtr.Zero, IntPtr.Zero, 5000).ConfigureAwait(false);
+        var request = await Looks.Ask(() => Img.Load("QuickLookThumbnailing") ? StartQuickLook(path, px, done) : IntPtr.Zero, IntPtr.Zero, 5000).ConfigureAwait(false);
         if (request == IntPtr.Zero) { done.TrySetResult(IntPtr.Zero); return null; }
         if (await Task.WhenAny(done.Task, Task.Delay(LookLimit)).ConfigureAwait(false) != done.Task && done.TrySetResult(IntPtr.Zero))
         {
@@ -127,13 +127,13 @@ public static partial class MacNative
     public static bool QuickLookAnswers => Volatile.Read(ref _lookMisses) < LookTries && Looks.Healthy;
 
     /// <summary>Returns the request, which belongs to the caller.</summary>
-    static unsafe IntPtr StartQuickLook(string path, int px, bool icon, TaskCompletionSource<IntPtr> done)
+    static unsafe IntPtr StartQuickLook(string path, int px, TaskCompletionSource<IntPtr> done)
     {
         var pool = objc_autoreleasePoolPush();
         try
         {
-            const nuint Icon = 1, Picture = 4;   // QLThumbnailGenerationRequestRepresentationType
-            var request = Img.UrlSize(Send(objc_getClass("QLThumbnailGenerationRequest"), Sel("alloc")), Sel("initWithFileAtURL:size:scale:representationTypes:"), Url(path), new CGSize { W = px / 2.0, H = px / 2.0 }, 2, icon ? Icon : Picture);
+            const nuint Picture = 4;   // QLThumbnailGenerationRequestRepresentationType
+            var request = Img.UrlSize(Send(objc_getClass("QLThumbnailGenerationRequest"), Sel("alloc")), Sel("initWithFileAtURL:size:scale:representationTypes:"), Url(path), new CGSize { W = px / 2.0, H = px / 2.0 }, 2, Picture);
             if (request == IntPtr.Zero) return request;
             var generator = Send(objc_getClass("QLThumbnailGenerator"), Sel("sharedGenerator"));
             WithBlock((IntPtr)(delegate* unmanaged<IntPtr, IntPtr, IntPtr, void>)&OnQuickLook, "v24@?0@8@16", done, block => Img.Give2(generator, Sel("generateBestRepresentationForRequest:completionHandler:"), request, block));

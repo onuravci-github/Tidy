@@ -59,28 +59,5 @@ public static partial class MacNative
 #if LOCAL_TESTS
     /// <summary>Ends the program here and now.</summary>
     internal static void End(int code) { if (Mac) _exit(code); else Environment.Exit(code); }
-
-    // the ways to a Finder icon, one by one (--picturetest)
-    internal static bool IconObject(string path)
-    {
-        var pool = objc_autoreleasePoolPush();
-        try { return Img.AppKit && SendPtr(Workspace(), Sel("iconForFile:"), Str(path)) != IntPtr.Zero; } finally { objc_autoreleasePoolPop(pool); }
-    }
-
-    internal static unsafe Bitmap IconAsTiff(string path)
-    {
-        if (!Img.AppKit) return null;
-        var pool = objc_autoreleasePoolPush();
-        try
-        {
-            var data = Send(SendPtr(Workspace(), Sel("iconForFile:"), Str(path)), Sel("TIFFRepresentation")); if (data == IntPtr.Zero) return null;
-            var rep = SendPtr(objc_getClass("NSBitmapImageRep"), Sel("imageRepWithData:"), data); return rep == IntPtr.Zero ? null : ToBitmap(Send(rep, Sel("CGImage")), 128);
-        }
-        finally { objc_autoreleasePoolPop(pool); }
-    }
-
-    [DllImport("/System/Library/Frameworks/Metal.framework/Metal")] static extern IntPtr MTLCreateSystemDefaultDevice();
-    /// <summary>The graphics card macOS draws with, or null.</summary>
-    internal static string GraphicsCard() { var d = MTLCreateSystemDefaultDevice(); return d == IntPtr.Zero ? null : Text(Send(d, Sel("name"))); }
 #endif
 }

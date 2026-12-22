@@ -41,7 +41,7 @@ jobs:
       # previews and icons in the real app; every group is a program of its own with a limit, and "all ways" shows what macOS answered
       - name: Picture test
         if: always()
-        timeout-minutes: 18
+        timeout-minutes: 7
         run: CREAPS_LANG=tr CREAPS_DATA_DIR=$RUNNER_TEMP/d4 ./test-app/Tidy --picturetest=$RUNNER_TEMP/shots/pictures
       - name: What the picture test logged
         if: always()

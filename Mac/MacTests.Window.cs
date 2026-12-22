@@ -253,6 +253,9 @@ static partial class MacTests
                 w.ShowCare("Security"); await Wait(0.6); int right = 0; for (int i = 0; i < 3; i++) { heard.Clear(); await Press(Mid(c())); await Wait(0.8); bool ok = done(); if (ok) right++; Console.WriteLine($"      {name}, try {i + 1}: {(ok ? "works" : "NOTHING")}  [{string.Join(" | ", heard)}] active {w.IsActive}"); w.CloseCardForTest(); w.ShowCare("Security"); await Wait(0.6); }
                 Check("real mouse, three times: " + name, right == 3, right);
             }
+            // GitHub's Mac swallows the first clicks, wherever they are: wait until one has been heard
+            var early = new Point(w.ClientSize.Width / 2, w.ClientSize.Height - 60); for (int i = 0; i < 20 && !(heard.Any(h => h.StartsWith("down")) && heard.Any(h => h.StartsWith("up"))); i++) { heard.Clear(); await Press(early); await Wait(0.5); }
+            Check("real mouse: the window hears it", heard.Count > 0, string.Join(" | ", heard));
             await Try("a button below the bar (care menu)", () => All<ToggleButton>(w).Where(b => b.Classes.Contains("side")).ElementAt(5), () => !All<SecurityPage>(w).Any());
             await Try("Home", () => home, () => !home.IsEffectivelyVisible); await Try("settings", () => set, () => w.OverlayOpen);
             await Clicks("real mouse", Press);

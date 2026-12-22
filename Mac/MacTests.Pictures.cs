@@ -15,8 +15,8 @@ namespace Tidy;
 
 /// <summary>
 /// Previews and icons on a real Mac. Every group runs in a copy of the program of its own with a time limit, because a system call that
-/// hangs can't be ended and may spoil the next one. PASS and FAIL are what Tidy promises; WAY lines only tell which of macOS's ways
-/// work on this machine (a virtual Mac may have no icon service that answers), so they never fail the test.
+/// hangs can't be ended and may spoil the next one. PASS and FAIL are what Tidy promises; WAY lines only tell what macOS's own services
+/// answered. On GitHub's virtual Mac the icon service crashes again and again (services-log.txt), and every Finder icon waits for ever.
 /// </summary>
 static partial class MacTests
 {
@@ -150,19 +150,11 @@ static partial class MacTests
     /// <summary>Name, seconds at most, with macOS's real message loop and a window, is it a promise (else only information), what to do.</summary>
     static readonly (string name, int seconds, bool loop, bool promise, Func<string, Task> run)[] PictureGroups =
     {
-        ("own reading", 90, false, true, b => { if (OperatingSystem.IsMacOS()) PictureFiles(b); IconFiles(b); return Task.CompletedTask; }),
-        ("this machine", 110, false, false, _ => { Machine(); return Task.CompletedTask; }),
-        ("icons: no loop, main thread", 25, false, false, b => { IconWays(b, Calc); return Task.CompletedTask; }),
-        ("icons: no loop, other thread", 25, false, false, b => Task.Run(() => IconWays(b, Calc))),
-        ("icons: loop, main thread", 25, true, false, b => { IconWays(b, Calc); return Task.CompletedTask; }),
-        ("icons: loop, other thread", 25, true, false, b => Task.Run(() => IconWays(b, Calc))),
-        ("icons: loop, other thread, an app that is in the Dock", 25, true, false, b => Task.Run(() => IconWays(b, InDock))),
-        ("Quick Look: no loop", 50, false, false, async b => { await Look("a picture", MakePictures(b)[0]); await Look("a PDF page", MakePdf(b)); }),
-        ("Quick Look: loop, before and after a Finder icon", 70, true, false, async b => { await Look("a picture", MakePictures(b)[0]); await Look("a PDF page", MakePdf(b)); await IconFirst(); await Look("the page again", MakePdf(b)); }),
-        ("Quick Look: loop, only after a Finder icon", 50, true, false, async b => { await IconFirst(); await Look("a picture", MakePictures(b)[0]); await Look("a PDF page", MakePdf(b)); }),
-        ("Quick Look: loop, the icon of an app", 50, true, false, async b => { await Look("icon", Calc, icon: true); await Look("a picture after it", MakePictures(b)[0]); }),
-        ("search results", 90, true, true, Results),
-        ("the whole app", 180, true, true, WholeApp),
+        ("own reading", 40, false, true, b => { if (OperatingSystem.IsMacOS()) PictureFiles(b); IconFiles(b); return Task.CompletedTask; }),
+        ("Quick Look, before and after a Finder icon", 45, true, false, async b => { await Look("a picture", MakePictures(b)[0]); await IconFirst(); await Look("a PDF page after it", MakePdf(b)); }),
+        ("Quick Look, only after a Finder icon", 45, true, false, async b => { await IconFirst(); await Look("a picture", MakePictures(b)[0]); await Look("a PDF page", MakePdf(b)); }),
+        ("search results", 50, true, true, Results),
+        ("the whole app", 60, true, true, WholeApp),
         ("never ends", 3, false, false, _ => { Console.WriteLine("      trying: a call that hangs"); Thread.Sleep(Timeout.Infinite); return Task.CompletedTask; }),   // tests the limit itself, not on a Mac
     };
 
@@ -194,7 +186,7 @@ static partial class MacTests
         if (mac)
         {
             // what the services themselves wrote meanwhile
-            var (_, log) = Files.Tool("/usr/bin/log", 90_000, "show", "--last", (int)all.Elapsed.TotalMinutes + 1 + "m", "--style", "compact", "--predicate", "process CONTAINS 'iconservices' OR subsystem CONTAINS 'iconservices' OR process CONTAINS 'quicklook' OR subsystem CONTAINS 'quicklook'").GetAwaiter().GetResult();
+            var (_, log) = Files.Tool("/usr/bin/log", 20_000, "show", "--last", (int)all.Elapsed.TotalMinutes + 1 + "m", "--style", "compact", "--predicate", "process CONTAINS 'iconservices' OR subsystem CONTAINS 'iconservices' OR process CONTAINS 'quicklook' OR subsystem CONTAINS 'quicklook'").GetAwaiter().GetResult();
             File.WriteAllLines(Path.Combine(dir, "services-log.txt"), log.Split('\n').TakeLast(5000));
         }
         Console.WriteLine("====  all ways"); foreach (var w in ways) Console.WriteLine("      " + w);
@@ -207,7 +199,7 @@ static partial class MacTests
         var (name, _, loop, _, run) = PictureGroups[g]; _shotDir = dir;
         async Task Do() { try { await run(work); } catch (Exception e) { Check(name + ": no exception", false, e); } }
         if (!loop) { StartDrawing(); SynchronizationContext.SetSynchronizationContext(null); Do().GetAwaiter().GetResult(); Leave(_fail == 0 ? 0 : 1); }
-        if (!OperatingSystem.IsMacOS()) { StartDrawing(); var t = Do(); Pump(80, () => t.IsCompleted); Leave(_fail == 0 && t.IsCompleted ? 0 : 1); }
+        if (!OperatingSystem.IsMacOS()) { StartDrawing(); var t = Do(); Pump(45, () => t.IsCompleted); Leave(_fail == 0 && t.IsCompleted ? 0 : 1); }
         bool whole = name == "the whole app"; if (whole) PrepareWhole();
         void Go(AppBuilder _) => DispatcherTimer.RunOnce(async () => { await Do(); Leave(_fail == 0 ? 0 : 1); }, TimeSpan.FromSeconds(whole ? 5 : 1.5));
         (whole ? Program.Build() : AppBuilder.Configure<EmptyApp>().UsePlatformDetect()).AfterSetup(Go).StartWithClassicDesktopLifetime(Array.Empty<string>());
@@ -227,17 +219,9 @@ static partial class MacTests
 
     static string Tell(Bitmap b) => b == null ? "nothing" : $"{b.PixelSize.Width}x{b.PixelSize.Height}{(Seen(b) ? "" : " but empty")}";
 
-    /// <summary>Tries one way; the first line names it in case it never comes back.</summary>
-    static T Way<T>(string what, Func<T> get, Func<T, string> tell)
+    static async Task Look(string what, string path)
     {
-        Console.WriteLine("      trying: " + what); var clock = Stopwatch.StartNew(); string said; T r = default;
-        try { r = get(); said = tell(r); } catch (Exception e) { said = e.GetType().Name + ": " + e.Message; }
-        Console.WriteLine($"WAY   {what}: {said} in {clock.ElapsedMilliseconds} ms"); return r;
-    }
-
-    static async Task Look(string what, string path, bool icon = false)
-    {
-        what = "Quick Look, " + what; Console.WriteLine("      trying: " + what); var clock = Stopwatch.StartNew(); using var b = await MacNative.QuickLookPicture(path, 128, icon);
+        what = "Quick Look, " + what; Console.WriteLine("      trying: " + what); var clock = Stopwatch.StartNew(); using var b = await MacNative.QuickLookPicture(path, 128);
         Console.WriteLine($"WAY   {what}: {Tell(b)}{(b != null && path.EndsWith(".png") ? RedAndBlue(b) ? ", right colours" : ", WRONG colours" : "")} in {clock.ElapsedMilliseconds} ms{(clock.ElapsedMilliseconds >= 11_000 ? " (no answer)" : "")}");
     }
 
@@ -246,27 +230,6 @@ static partial class MacTests
     {
         Console.WriteLine("      trying: Finder icon"); var clock = Stopwatch.StartNew(); var t = Task.Run(() => Tell(MacNative.FinderIcon(Calc, null, 128)));
         Console.WriteLine($"WAY   Finder icon: {(await Task.WhenAny(t, Task.Delay(6000)) == t ? t.Result : "no answer")} in {clock.ElapsedMilliseconds} ms");
-    }
-
-    static void IconWays(string box, string app)
-    {
-        var file = Path.Combine(box, "düz yazı.txt"); File.WriteAllText(file, "x");
-        Way("the icon object", () => MacNative.IconObject(app), r => r ? "there" : "nothing");
-        Way("drawn", () => MacNative.FinderIcon(app, null, 128), Tell);
-        Way("as TIFF", () => MacNative.IconAsTiff(app), Tell);
-        Way("of a text file", () => MacNative.FinderIcon(file, null, 128), Tell);
-        Way("of the type PDF", () => MacNative.FinderIcon(null, "pdf", 128), Tell);
-        Way("of a missing file", () => MacNative.FinderIcon(Path.Combine(box, "gone.app"), null, 128), Tell);
-    }
-
-    /// <summary>Is it Tidy or the machine? Apple's own script program asks for the same icon.</summary>
-    static void Machine()
-    {
-        static string Run(int seconds, string exe, params string[] args) { var (exit, text) = Files.Tool(exe, seconds * 1000, args).GetAwaiter().GetResult(); return exit == -1 && text == "" ? $"no end within {seconds} s" : $"{text.Trim().ReplaceLineEndings(" / ")} (code {exit})"; }
-        Way("a virtual Mac?", () => Run(10, "/usr/sbin/sysctl", "kern.hv_vmm_present", "hw.model", "hw.ncpu"), s => s);
-        var card = Task.Run(MacNative.GraphicsCard); Way("graphics card", () => card.Wait(8000) ? card.Result ?? "none" : "no answer", s => s);
-        Way("icon programs", () => Run(10, "/bin/sh", "-c", "ps -axo pid,etime,time,command | grep -i '[i]con' | cut -c1-150"), s => s);
-        foreach (var app in new[] { InDock, Calc }) Way("Apple's osascript, icon of " + Path.GetFileName(app), () => Run(25, "/usr/bin/osascript", "-l", "JavaScript", "-e", $"ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.iconForFile('{app}').TIFFRepresentation.length"), s => s);
     }
 
     /// <summary>The longest time in which the screen could not react.</summary>

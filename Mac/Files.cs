@@ -27,6 +27,7 @@ public static class Files
     /// <summary>Runs a system tool and returns its output ("" if it can't run).</summary>
     public static Task<(int exit, string output)> Tool(string exe, int timeoutMs, params string[] args) => RunTool(exe, timeoutMs, default, args);
 
+    // goes on on any thread: whoever waits for it, even the main thread, never waits for himself
     static async Task<(int exit, string output)> RunTool(string exe, int timeoutMs, CancellationToken ct, params string[] args)
     {
         if (!Mac) return (-1, "");
@@ -37,14 +38,14 @@ public static class Files
             using var p = Process.Start(psi);
             var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(timeoutMs);
-            try { await p.WaitForExitAsync(cts.Token); }
+            try { await p.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
                 // wait until it is really gone: what it was writing may be cleaned up next
-                try { p.Kill(true); await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
+                try { p.Kill(true); await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); } catch { }
                 return (-1, "");
             }
-            return (p.ExitCode, await o + await e);
+            return (p.ExitCode, await o.ConfigureAwait(false) + await e.ConfigureAwait(false));
         }
         catch { return (-1, ""); }
     }

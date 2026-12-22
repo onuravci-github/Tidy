@@ -20,8 +20,35 @@ public static unsafe class Hotkey
 
     [UnmanagedCallersOnly] static int OnKey(IntPtr next, IntPtr ev, IntPtr data) { Dispatcher.UIThread.Post(() => _act?.Invoke()); return 0; }
 
+#if LOCAL_TESTS
+    /// <summary>Tests: answers instead of macOS (code, modifiers → free?).</summary>
+    public static Func<uint, uint, bool> Pretend; public static bool On { get; private set; }
+#endif
+
+    /// <summary>
+    /// Has another app this shortcut? macOS gives one to several apps at once and only tells when it is asked for exclusively,
+    /// so that is tried for a moment. Clear Tidy's own one first.
+    /// </summary>
+    public static bool Taken(uint code, uint mods)
+    {
+#if LOCAL_TESTS
+        if (Pretend != null) return !Pretend(code, mods);
+#endif
+        if (!OperatingSystem.IsMacOS()) return false;
+        try
+        {
+            IntPtr k; int error = RegisterEventHotKey(code, mods, new KeyId { Signature = 0x54696479 /* 'Tidy' */, Id = 2 }, GetApplicationEventTarget(), 1 /* exclusive */, &k);
+            if (error == 0) UnregisterEventHotKey(k);
+            return error == -9878;   // eventHotKeyExistsErr
+        }
+        catch (Exception e) { App.LogError(e); return false; }
+    }
+
     public static bool Register(uint code, uint mods, Action act)
     {
+#if LOCAL_TESTS
+        if (Pretend != null) return On = Pretend(code, mods);
+#endif
         if (!OperatingSystem.IsMacOS()) return false;
         try
         {
@@ -39,5 +66,11 @@ public static unsafe class Hotkey
         catch (Exception e) { App.LogError(e); return false; }
     }
 
-    public static void Clear() { if (_key != IntPtr.Zero) { UnregisterEventHotKey(_key); _key = IntPtr.Zero; } }
+    public static void Clear()
+    {
+#if LOCAL_TESTS
+        On = false;
+#endif
+        if (_key != IntPtr.Zero) { UnregisterEventHotKey(_key); _key = IntPtr.Zero; }
+    }
 }

@@ -19,7 +19,7 @@ public partial class App : Application
     /// <summary>The working quick search shortcut ("⌃⌥S"), or null.</summary>
     public static string QuickLabel { get; private set; }
 
-    static uint _quickCode;
+    static uint _quickCode; static NativeMenuItem _quickItem;
 
     public override void Initialize()
     {
@@ -39,14 +39,13 @@ public partial class App : Application
             TaskScheduler.UnobservedTaskException += (_, e) => { LogError(e.Exception); e.SetObserved(); };
             life.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             // ⌘Q, the Dock and logging out (Avalonia can't tell them apart on a Mac): during a move Tidy asks first, like Quit in its own menus
-            life.ShutdownRequested += (_, e) => { if (_main is { Moving: true }) { e.Cancel = true; Quit(); } };
+            life.ShutdownRequested += (_, e) => { if (_main?.QuitWasRecorded() == true) { e.Cancel = true; return; } if (_main is { Moving: true }) { e.Cancel = true; Quit(); } };
             bool hidden = life.Args?.Contains(AppPaths.ArgTray) == true;
             FirstRun();
             LoginItem.AtStart();
             MacUpdate.AtStart();
-            RegisterQuick();
-            // another keyboard layout may have the letter of the shortcut on another key
-            MacNative.WatchKeyboardLayout(() => { if (_settings.QuickKey == "CtrlAltS" && QuickCode(QuickKeys[0]) != _quickCode) RegisterQuick(); });
+            RegisterQuick(_settings);
+            MacNative.WatchKeyboardLayout(LayoutChanged);
             _main = new MainWindow(_settings);
             SetupMenus(life);
             if (!hidden) _main.Show();
@@ -91,7 +90,8 @@ public partial class App : Application
     void SetupMenus(IClassicDesktopStyleApplicationLifetime life)
     {
         var menu = new NativeMenu();
-        menu.Add(Item(Loc.T("tray.menu.quick") + (QuickLabel != null ? "  " + QuickLabel : ""), ShowQuick));
+        menu.Add(_quickItem = Item(QuickText, ShowQuick));
+        menu.Add(Item(Loc.T("tray.menu.shortcut"), () => { _main.BringToFront(); _main.ShowSettings(atShortcut: true); }));
         menu.Add(Item(Loc.T("tray.menu.open"), _main.BringToFront));
         menu.Add(Item(Loc.T("tray.menu.care"), () => { _main.BringToFront(); _main.ShowCare(null); }));
         menu.Add(Item(Loc.T("tray.menu.settings"), OpenSettings));
@@ -113,16 +113,42 @@ public partial class App : Application
     /// <summary>The key for S as the current keyboard layout has it; Space is in the same place everywhere.</summary>
     static uint QuickCode((string key, string label, uint code, uint mods) k) => k.key == "CtrlAltS" ? MacNative.KeyCode('s', k.code) : k.code;
 
-    public static void RegisterQuick()
+    public static uint CarbonMods(KeyMods m) => (m.HasFlag(KeyMods.Ctrl) ? Hotkey.Control : 0) | (m.HasFlag(KeyMods.Alt) ? Hotkey.Option : 0) | (m.HasFlag(KeyMods.Shift) ? Hotkey.Shift : 0) | (m.HasFlag(KeyMods.Meta) ? Hotkey.Command : 0);
+
+    /// <summary>The shortcut a saved value means: a ready-made one, the user's own, or ⌃⌥S if the value can't be used.</summary>
+    public static (string key, string label, uint code, uint mods) QuickKey(string saved)
+    {
+        if (KeyCombo.Parse(saved) is { Key.Mac: >= 0 } c && c.Refusal(MacNative.KeyLetter(c.Key)) == null) return (saved, c.Label(MacNative.KeyCap(c.Key)), (uint)c.Key.Mac, CarbonMods(c.Mods));
+        var k = QuickKeys.FirstOrDefault(x => x.key == (saved ?? ""));
+        if (k.key == null) k = QuickKeys[0];
+        return (k.key, k.label, QuickCode(k), k.mods);
+    }
+
+    /// <summary>Switches the shortcut of the settings on. False if that didn't work or, while the user is choosing, if another app has it.</summary>
+    public static bool RegisterQuick(Settings settings, bool choosing = false)
     {
         Hotkey.Clear(); QuickLabel = null;
-        var k = QuickKeys.FirstOrDefault(x => x.key == _settings.QuickKey);
-        if (!string.IsNullOrEmpty(k.key) && Hotkey.Register(_quickCode = QuickCode(k), k.mods, ShowQuick)) QuickLabel = k.label;
+        var k = QuickKey(settings.QuickKey);
+        bool off = k.key == "", ok = off || !(choosing && Hotkey.Taken(k.code, k.mods)) && Hotkey.Register(_quickCode = k.code, k.mods, ShowQuick);
+        if (ok && !off) QuickLabel = k.label;
+        if (_quickItem != null) _quickItem.Header = QuickText;
+        return ok;
+    }
+
+    static string QuickText => Loc.T("tray.menu.quick") + (QuickLabel != null ? "  " + QuickLabel : "");
+
+    /// <summary>With another keyboard layout the letter of a ready-made shortcut is on another key, and the key of an own one has another letter.</summary>
+    static void LayoutChanged()
+    {
+        if (_main is not { RecordingKey: false }) return;   // the end of recording registers again anyway
+        var k = QuickKey(_settings.QuickKey);
+        if (k.key == "" || k.code == _quickCode && k.label == QuickLabel) return;
+        RegisterQuick(_settings); _main.QuickKeyChanged();
     }
 
     public static void ShowQuick()
     {
-        if (_quick is { IsVisible: true }) { _quick.Close(); return; }
+        if (_quick is { IsVisible: true }) { _quick.Leave(giveBack: true); return; }
         _quick = new QuickWindow(_main);
         _quick.Show(); _quick.Activate();
     }

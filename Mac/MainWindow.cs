@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     readonly DispatcherTimer _progressTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     readonly DispatcherTimer _indexTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     readonly DispatcherTimer _launchTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    readonly Dictionary<string, Node> _extraRoots = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, Node> _extraRoots = new(NameForm.Paths);
 
     SearchIndex _index = new();
     bool _indexReady, _started;
@@ -62,7 +62,7 @@ public partial class MainWindow : Window
         ExtendClientAreaToDecorationsHint = true;
         ExtendClientAreaTitleBarHeightHint = TitleBar;
         if (_settings.Maximized) WindowState = WindowState.Maximized;
-        _index.Favored = new HashSet<string>(_settings.Favored, StringComparer.OrdinalIgnoreCase);
+        _index.Favored = new HashSet<string>(_settings.Favored, NameForm.Paths);
         Scanner.SmallLimit = Math.Max(0, _settings.SmallFileKB) * 1024;
         _drives = MacDisks.List(startupOnly: true);   // the others follow in Start, in the background
 
@@ -94,11 +94,11 @@ public partial class MainWindow : Window
         e.Cancel = true;
         if (!_settings.Tray) { Dispatcher.UIThread.Post(App.Quit); return; }
         if (_leavingFull) return;
-        if (WindowState != WindowState.FullScreen) { Hide(); return; }
+        if (WindowState != WindowState.FullScreen) { Hide(); RestPictures(); return; }
         // hiding a full screen window leaves its empty black Space on screen: go back to a normal window first.
         // Nothing tells when that animation (under a second) is over, so wait a little longer than it takes
         _leavingFull = true; WindowState = WindowState.Normal;
-        DispatcherTimer.RunOnce(() => { if (_leavingFull) { _leavingFull = false; Hide(); } }, TimeSpan.FromSeconds(1.5));
+        DispatcherTimer.RunOnce(() => { if (_leavingFull) { _leavingFull = false; Hide(); RestPictures(); } }, TimeSpan.FromSeconds(1.5));
     }
 
     public void BringToFront()
@@ -107,7 +107,7 @@ public partial class MainWindow : Window
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
-        RefreshViewIfDirty();
+        AskPictures(); RefreshViewIfDirty();
         if (_indexDirty && _drives.All(d => d.Scanner == null)) RebuildIndex();
         _ = RefreshDisks();
         App.CheckPendingUpdate();   // an update found while the window was hidden
@@ -397,7 +397,7 @@ public partial class MainWindow : Window
 
     /// <summary>The disk a path is on: the longest matching root ("/Volumes/X" before "/").</summary>
     DriveCard DriveOf(string path) => _drives
-        .Where(d => path.Equals(d.Root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(d.Root.EndsWith(System.IO.Path.DirectorySeparatorChar) ? d.Root : d.Root + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        .Where(d => NameForm.IsUnder(path, d.Root))
         .OrderByDescending(d => d.Root.Length).FirstOrDefault();
 
     void OpenDrive(DriveCard c)

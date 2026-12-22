@@ -14,16 +14,22 @@ jobs:
       matrix:
         os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - run: dotnet build Mac/Tidy.Mac.csproj -c Release -p:SelfTest=true -o test-app -nologo
+      # the whole disk (12 minutes at most), the real Xcode and Dock of this machine; a hanging system call must not take the pictures with it
       - name: Engine tests
+        timeout-minutes: 35
         run: TIDY_SCAN_SECONDS=720 CREAPS_LANG=en CREAPS_DATA_DIR=$RUNNER_TEMP/d1 ./test-app/Tidy --enginetest=$RUNNER_TEMP/engine
+      - name: What the engine tests logged
+        if: always()
+        run: cat "$RUNNER_TEMP/d1/error.log" 2>/dev/null || echo "nothing"
       - name: Pictures of every screen
         if: always()
+        timeout-minutes: 12
         run: |
           export TIDY_DEMO=$RUNNER_TEMP/demo TIDY_HOME=$RUNNER_TEMP/demo/Users/deniz CREAPS_LANG=tr CREAPS_DATA_DIR=$RUNNER_TEMP/d2
           ./test-app/Tidy --makedemo=$TIDY_DEMO && ./test-app/Tidy --shots=$RUNNER_TEMP/shots

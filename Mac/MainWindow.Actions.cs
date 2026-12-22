@@ -316,8 +316,8 @@ public partial class MainWindow
         var dest = await ChooseFolder(nodes.Count == 1 ? Loc.F("main.move.title.single", nodes[0].Name) : Loc.F("main.move.title", nodes.Count));
         if (dest == null) return;
         dest = Scanner.NormalizeRoot(dest);
-        if (items.Any(n => dest.Equals(n.path, StringComparison.OrdinalIgnoreCase) || dest.StartsWith(n.path + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) { await Tell(Loc.T("main.move.self.title"), Loc.T("main.move.self.text")); return; }
-        if (items.Any(n => string.Equals(Path.GetDirectoryName(n.path), dest, StringComparison.OrdinalIgnoreCase))) { await Tell(Loc.T("main.move.same.title"), Loc.T("main.move.same.text")); return; }
+        if (items.Any(n => NameForm.IsUnder(dest, n.path))) { await Tell(Loc.T("main.move.self.title"), Loc.T("main.move.self.text")); return; }
+        if (items.Any(n => NameForm.Paths.Equals(Path.GetDirectoryName(n.path), dest))) { await Tell(Loc.T("main.move.same.title"), Loc.T("main.move.same.text")); return; }
         if (_moving != null) return;   // another one was started while the folder was being chosen
         int moved = 0; var errors = new List<string>();
         using var stop = _moving = new CancellationTokenSource();

@@ -15,7 +15,7 @@ namespace Tidy;
 ///   --enginetest=folder   scanner, search, safe delete, cleanup, duplicates… inside a sandbox folder
 ///   --shots=folder        opens every screen with demo files and saves pictures (needs TIDY_DEMO, TIDY_HOME, CREAPS_DATA_DIR)
 /// </summary>
-static class MacTests
+static partial class MacTests
 {
     static int _fail, _ok; static readonly List<string> Log = new();
     static void Check(string name, bool ok, object info = null) { if (ok) _ok++; else _fail++; var l = (ok ? "PASS  " : "FAIL  ") + name + (info == null ? "" : "  [" + info + "]"); Log.Add(l); Console.WriteLine(l); }
@@ -24,7 +24,7 @@ static class MacTests
     {
         code = 0; string V(string k) => args.FirstOrDefault(a => a.StartsWith(k))?[k.Length..];
         if (V("--makedemo=") is string d) { MakeDemo(d); return true; }
-        if (V("--enginetest=") is string e) { try { Engine(e).GetAwaiter().GetResult(); } catch (Exception x) { Check("no exception", false, x); } Console.WriteLine($"{_ok} passed, {_fail} failed"); code = _fail == 0 ? 0 : 1; return true; }
+        if (V("--enginetest=") is string e) { try { Keys(); StartDrawing(); Task.Run(() => Engine(e)).GetAwaiter().GetResult(); Pictures(e); } catch (Exception x) { Check("no exception", false, x); } Console.WriteLine($"{_ok} passed, {_fail} failed"); code = _fail == 0 ? 0 : 1; return true; }
         if (V("--shots=") is string s) { try { Shots(s); } catch (Exception x) { Check("no exception", false, x); } Console.WriteLine($"{_ok} passed, {_fail} failed"); code = _fail == 0 ? 0 : 1; return true; }
         return false;
     }
@@ -114,6 +114,8 @@ static class MacTests
 
         Check("firewall states", SecurityPage.FirewallOn("Firewall is enabled. (State = 1)") == true && SecurityPage.FirewallOn("Firewall is blocking all non-essential incoming connections. (State = 2)") == true && SecurityPage.FirewallOn("Firewall is disabled. (State = 0)") == false && SecurityPage.FirewallOn("") == null);
 
+        await Xcode(Path.Combine(box, "xcode"));
+
         var outside = Path.Combine(box, "outside"); Put(Path.Combine(outside, "keep.bin"), 1000); bool link = false; try { Directory.CreateSymbolicLink(Path.Combine(home, "Library", "Caches", "com.spotify.client", "link"), outside); link = true; } catch { }
         SafeDelete.CleanFolder(Path.Combine(home, "Library", "Caches", "com.spotify.client"), DateTime.MaxValue, false, CancellationToken.None); Check("cleanup: links are not followed" + (link ? "" : " (no link rights here)"), File.Exists(Path.Combine(outside, "keep.bin")));
 
@@ -133,6 +135,8 @@ static class MacTests
             await MovesAndMounts(box); await Running(box); Mac(box);
         }
         Check("leftovers: exact id only", MacAppsEngine.Leftovers(home, "com.spotify.client", "Spotify").All(x => x.path.Contains("com.spotify.client")) && MacAppsEngine.Leftovers(home, "com.apple.Safari", "Safari").Count == 0 && MacAppsEngine.Leftovers(home, "spotify", "x").Count == 0);
+        await DockTests.Run(Check, box);
+        NameTests.Run(Check, box);
         var log = ChangeLog.All; ChangeLog.EnsureModules(); Check("history readable", log != null);
     }
 
@@ -176,6 +180,18 @@ static class MacTests
     {
         var app = Path.Combine(box, "real", "Tidy test (1).app"); var exe = Path.Combine(app, "Contents", "MacOS", "nap"); Directory.CreateDirectory(Path.GetDirectoryName(exe)); File.Copy("/bin/sleep", exe);
         var link = Path.Combine(box, "Linked.app"); Directory.CreateSymbolicLink(link, app);
+        // started as "./X.app/…": macOS knows the real place, so the short name must not be mistaken for another copy
+        using (var sh = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/bin/sh") { WorkingDirectory = Path.Combine(box, "real"), ArgumentList = { "-c", "exec './Tidy test (1).app/Contents/MacOS/nap' 120" } }))
+        {
+            await Task.Delay(500);
+            try
+            {
+                var its = MacNative.RunningProcesses()?.Where(x => x.pid == sh.Id).Select(x => x.path).ToList();
+                if (sh.HasExited) Check("SKIPPED, macOS doesn't run a copied program here", true, sh.ExitCode);
+                else Check("a program started from its folder is known by its real place", its is { Count: > 0 } && its.All(x => x.StartsWith('/') && x.EndsWith("/real/Tidy test (1).app/Contents/MacOS/nap")) && !its.Any(x => MacAppsEngine.Inside(x, "/Applications/Tidy test (1).app")), its == null ? "null" : string.Join(" | ", its));
+            }
+            finally { try { sh.Kill(); sh.WaitForExit(5000); } catch { } }
+        }
         using var p = System.Diagnostics.Process.Start(exe, "120"); await Task.Delay(500);
         try
         {
@@ -187,6 +203,37 @@ static class MacTests
         Check("not seen any more after it has ended", !await MacAppsEngine.IsRunning(app));
         var why = Files.Delete(link, true); Check("a link goes to the Trash alone", why == null && !Files.IsLink(link) && Directory.Exists(app), why);
         var mounts = MacNative.MountPoints(); var asked = DriveInfo.GetDrives().Select(d => d.Name.Length > 1 ? d.Name.TrimEnd('/') : d.Name).ToList(); Check("connected disks, read without asking them", mounts != null && mounts.ToHashSet().SetEquals(asked), string.Join(", ", mounts ?? new()));
+    }
+
+    /// <summary>Own shortcuts. Runs before everything else: macOS lets only the main thread ask about the keyboard.</summary>
+    static void Keys()
+    {
+        const KeyMods C = KeyMods.Ctrl, A = KeyMods.Alt, S = KeyMods.Shift, M = KeyMods.Meta;
+        static KeyCombo K(KeyMods m, string k) => new(m, KeyPlace.Named(k));
+        static string No(KeyMods m, string k, string letter = null) => K(m, k).Refusal(letter ?? (k.Length == 1 ? k : null))?["quick.own.no.".Length..];
+        Check("key table: names, codes and places are used once", KeyPlace.All.Select(k => k.Name).Distinct().Count() == KeyPlace.All.Length && KeyPlace.All.Where(k => k.Mac >= 0).GroupBy(k => k.Mac).All(g => g.Count() == 1) && KeyPlace.All.GroupBy(k => k.Scan).All(g => g.Count() == 1), KeyPlace.All.Length);
+        Check("key names are Avalonia's", KeyPlace.All.All(k => Enum.TryParse<PhysicalKey>(k.Name, out _)), string.Join(" ", KeyPlace.All.Where(k => !Enum.TryParse<PhysicalKey>(k.Name, out _)).Select(k => k.Name)));
+        Check("shortcut is saved and read again", KeyPlace.All.All(k => KeyCombo.Parse(new KeyCombo(C | M, k).Saved) == new KeyCombo(C | M, k)) && K(C | A | S | M, "Semicolon").Saved == "own:Ctrl+Alt+Shift+Cmd+Semicolon" && KeyCombo.Parse("own:F9") == K(0, "F9"));
+        Check("unusable saved values", new[] { null, "", "AltS", "own:", "own:Cmd+", "own:Win+Alt+K", "own:Cmd+Cmd+K", "own:Cmd+Nothing", "own:cmd+K", "own:Cmd K" }.All(x => KeyCombo.Parse(x) == null));
+        Check("shortcut is shown the Mac way", K(C | A | S | M, "K").Label("K") == "⌃⌥⇧⌘K" && K(M | A, "Semicolon").Label("Ş") == "⌥⌘Ş" && K(M | A, "Semicolon").Label(null) == "⌥⌘;" && K(C | M, "Enter").Label("x") == "⌃⌘Return" && K(0, "F9").Label(null) == "F9");
+        Check("needs a real modifier", No(0, "K") == "modifier", No(0, "K")); Check("Shift alone is not enough, F keys are", No(S, "K") == "modifier" && No(0, "Space") == "modifier" && No(0, "F9") == null && No(S, "F9") == null);
+        Check("Option with a letter types", No(A, "K") == "typing" && No(A | S, "Semicolon") == "typing" && No(A, "Digit1") == "typing" && No(A, "Space") == null && No(A | C, "K") == null && No(A, "F5") == null);
+        Check("macOS keeps its own", new[] { No(M, "Space"), No(M, "Tab"), No(C, "Space"), No(M | S, "Digit3"), No(M | C, "Q"), No(M, "H"), No(M | A, "Space") }.All(x => x == "system"));
+        Check("apps keep theirs", "QWCVXAZSNOPFTR".All(c => No(M, c.ToString()) == "apps") && No(M | S, "Z") == "apps" && No(C, "C") == "apps" && No(M, "ArrowLeft") == "apps" && No(A, "Backspace") == "apps" && No(M, "Digit1") == "apps");
+        Check("a letter counts where the layout has it", No(M, "Comma", "W") == "apps" && K(M | A, "C").Refusal(null) == null && No(M | A, "J", "C") == "apps");
+        static string L(string k, char? plain) => MacNative.LetterOf(KeyPlace.Named(k), plain);
+        Check("shortcut letters come from what the key types", L("Quote", 'i') == "I" && L("I", 'ı') == null && L("Semicolon", 'ş') == null && L("A", 'q') == "Q" && L("C", 'с' /* Russian */) == "C" && L("C", null) == "C" && L("Quote", 'э') == null && L("Digit2", 'é') == null);
+        Check("Turkish i is the letter of ⌘I, ı isn't", No(M, "Quote", L("Quote", 'i')) == "apps" && No(M | A, "Quote", L("Quote", 'i')) == "apps" && K(M, "I").Refusal(L("I", 'ı')) == null);
+        Check("free ones are taken", new[] { No(C | A, "K"), No(M | A, "K"), No(M | S, "Space"), No(C | A | M, "ArrowUp"), No(C | S, "Space"), No(M | C, "Semicolon") }.All(x => x == null));
+        Check("saved values", App.QuickKey("own:Alt+Cmd+K") is { code: 40, mods: Hotkey.Command | Hotkey.Option } && App.QuickKey("") is { key: "", mods: 0 } && App.QuickKey(null).key == "" && App.QuickKey("AltSpace").code == 49);
+        Check("everything else means the usual one", new[] { "AltS", "WinAltS", "own:Win+Ctrl+Alt+K", "own:Cmd+C", "own:K", "own:Cmd+Alt+F22", "nonsense" }.All(x => App.QuickKey(x).key == "CtrlAltS"));
+        if (!OperatingSystem.IsMacOS()) return;
+        Console.WriteLine("keyboard layout"); var caps = KeyPlace.All.Where(k => k.Typed && !k.Name.StartsWith("Intl")).ToDictionary(k => k, MacNative.KeyCap);
+        Check("every key has a letter", caps.Values.All(c => c?.Length == 1), string.Concat(caps.Values.Select(c => c ?? "?"))); Check("letters lead back to their keys", caps.Where(c => c.Value?[0] is >= 'A' and <= 'Z').All(c => MacNative.KeyCode(char.ToLowerInvariant(c.Value[0]), 999) == c.Key.Mac));
+        var tr = MacNative.KeyCaps("com.apple.keylayout.Turkish-QWERTY-PC", "Semicolon", "Quote", "I", "S", "Digit1", "Comma"); Check("Turkish Q shows its own letters", tr != null && string.Concat(tr) == "ŞİIS1Ö", tr == null ? "not installed" : string.Concat(tr)); var trF = MacNative.KeyCaps("com.apple.keylayout.Turkish-Standard", "Q", "W", "E", "A", "S"); Console.WriteLine("Turkish F: " + (trF == null ? "not installed" : string.Concat(trF)));
+        var let = MacNative.KeyLetters("com.apple.keylayout.Turkish-QWERTY-PC", "Quote", "I", "S", "Semicolon"); Check("Turkish Q: the i key is the letter I", let != null && string.Concat(let) == "I-S-", let == null ? "not installed" : string.Concat(let)); let = MacNative.KeyLetters("com.apple.keylayout.Russian", "C", "Q"); Check("Russian: the usual places", let == null || string.Concat(let) == "CQ", let == null ? "not installed" : string.Concat(let));
+        Console.WriteLine("macOS shortcuts"); Check("macOS tells its own shortcuts", MacNative.IsSystemShortcut(20, Hotkey.Command | Hotkey.Shift) && !MacNative.IsSystemShortcut(40, Hotkey.Command | Hotkey.Option | Hotkey.Control));
+        Console.WriteLine("global shortcut"); const uint F19 = 80, All = Hotkey.Command | Hotkey.Option | Hotkey.Control; bool free = !Hotkey.Taken(F19, All), on = Hotkey.Register(F19, All, () => { }), taken = Hotkey.Taken(F19, All); Hotkey.Clear(); Check("a shortcut can be taken, is then in use, and is free again", free && on && taken && !Hotkey.Taken(F19, All), $"{free} {on} {taken}");
     }
 
     static void Mac(string box)
@@ -215,6 +262,9 @@ static class MacTests
 
     // ---------- pictures ----------
 
+    /// <summary>Avalonia without a screen. It belongs to the thread that touches it first, so the main thread does this before anything else runs.</summary>
+    static void StartDrawing() => AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+
     /// <summary>Runs the app's real message loop (timers included) for a while, or until the condition holds.</summary>
     static void Pump(double seconds, Func<bool> until = null)
     {
@@ -225,7 +275,9 @@ static class MacTests
 
     static void Shots(string dir)
     {
-        Directory.CreateDirectory(dir); AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting(); MacDisks.Setup();
+        Directory.CreateDirectory(dir); StartDrawing(); MacDisks.Setup();
+        var album = Path.Combine(Environment.GetEnvironmentVariable("TIDY_HOME"), "Pictures", "Tatil"); Directory.CreateDirectory(album);
+        foreach (var (name, i) in "Tatil Kaş,Tatil Kapadokya,Tatil Bodrum gün batımı,Tatil Ayvalık,Tatil Olimpos sahili,Tatil Assos,Tatil Datça,Tatil Bozcaada,Tatil Fethiye,Tatil Amasra,Tatil Şirince".Split(',').Select((n, i) => (n, i))) File.WriteAllBytes(Path.Combine(album, name + ".png"), Photo(i % 3 == 1 ? 500 : 900, 640, 0xFF000000 | (uint)(0x4060A0 + i * 0x170B05)));
         var w = new MainWindow(new Settings { Width = 1360, Height = 860, Tray = false, TrayHintShown = true, QuickKey = "CtrlAltS" }); w.Show();
         void Shot(string name, Window of = null) { Pump(0.4); using var b = (of ?? w).CaptureRenderedFrame(); Check("picture " + name, b != null);
 #pragma warning disable CS0618
@@ -241,8 +293,32 @@ static class MacTests
         var root = w.DriveRoots[0]; w.ShowInMap(Scanner.Walk(root).First(n => n.Name == "Tatil 2025.mov")); Pump(1); Shot("3-tree");
         w.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().First(t => t.IsVisible && ToolTip.GetTip(t) as string == Loc.T("ui.map.showmap.tip")).IsChecked = true; w.ShowMapForTest(); Pump(1); Shot("4-map");
         w.SearchFor("rapor"); Pump(1); Shot("5-search"); w.SearchFor("istanbul"); Pump(1); Shot("6-search-preview");
+        XcodeShots(w, n => Shot(n));
         foreach (var (k, i) in new[] { "Cleaner", "Startup", "Uninstall", "Duplicates", "Security", "History" }.Select((k, i) => (k, i))) { w.ShowCare(k); Pump(0.8); if (k == "Duplicates") { var p = w.GetVisualDescendants().OfType<DuplicatesPage>().First(); _ = p.Find(); Pump(3); p.Suggest(); } Shot($"7{(char)('a' + i)}-{k}"); }
+        // removing apps: an old icon in the Dock, an open app, and the list of what it left
+        MacDock.GoneForTest = new() { new(0, 0, "Rider", "/Applications/Rider.app", "com.jetbrains.rider"), new(0, 1, "Çizim", "/Applications/Çizim.app", "com.maker.cizim") }; w.ShowCare("Security"); Pump(0.3); w.ShowCare("Uninstall"); Pump(0.8); Shot("7g-dock"); MacDock.GoneForTest = null;
+        _ = w.Ask(Loc.F("mac.apps.running.title", "Rider"), Loc.T("mac.apps.running.text") + "\n\n" + Loc.T("mac.apps.confirm.text"), Loc.T("mac.apps.quit"), true, "/Applications/Rider.app"); Shot("7h-quit"); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); Pump(0.3);
+        const string lib = "/Users/deniz/Library/"; var pick = w.AskPick(Loc.T("mac.apps.left.title"), Loc.F("mac.apps.left.text", "Rider") + "\n\n" + Loc.T("mac.apps.left.pick"), Loc.T("main.delete.ok"), Loc.T("mac.apps.left.keep"), new PickItem[] { new(lib + "LaunchAgents/com.jetbrains.rider.plist", true, Loc.T("mac.apps.left.agent")), new(lib + "Preferences/com.jetbrains.rider.plist", true), new(lib + "Application Support/JetBrains/Rider2025.3", false, Loc.T("mac.apps.left.settings")), new(lib + "Caches/JetBrains/Rider2025.3", false, Loc.T("mac.apps.left.caches")), new(lib + "Logs/JetBrains/Rider2025.3", false, Loc.T("mac.apps.left.logs")) });
+        Shot("7i-leftovers"); w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null); Pump(0.3); Check("leftovers: only what is ticked is chosen", pick.IsCompleted && pick.Result.Count == 2 && !pick.Result.Any(p => p.Contains("JetBrains")), pick.IsCompleted ? string.Join(" | ", pick.Result) : "still open");
+        pick = w.AskPick("a", "b", "c", "d", new PickItem[] { new("/x", true) }); Pump(0.3); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); Pump(0.3); Check("leftovers: Esc keeps everything", pick.IsCompleted && pick.Result.Count == 0);
         w.ShowSettings(); Shot("8-settings"); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); Pump(0.2);
+        {
+            // the user's own shortcut: recorded from key presses, macOS itself is not asked
+            bool other = false; Hotkey.Pretend = (code, mods) => !other || code != 38; var set = w.SettingsForTest; App.RegisterQuick(set);
+            var record = (Button)null; string Said() => string.Join("|", ((StackPanel)record.Parent).Children.OfType<TextBlock>().Select(t => t.Text)); string Face() => record.GetVisualDescendants().OfType<TextBlock>().Last().Text;
+            void Keys_(RawInputModifiers m, PhysicalKey p, Key k = Key.None) { w.KeyPress(k, m, p, null); w.KeyRelease(k, m, p, null); Pump(0.1); }
+            const RawInputModifiers Cmd = RawInputModifiers.Meta, Opt = RawInputModifiers.Alt, Ctl = RawInputModifiers.Control;
+            w.ShowSettings(atShortcut: true); Pump(0.3); Shot("8b-shortcut"); record = w.GetVisualDescendants().OfType<Button>().First(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == Loc.T("quick.own.button")));
+            void Click() { record.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); Pump(0.1); }
+            Click(); Check("recording switches the old shortcut off", w.RecordingKey && !Hotkey.On); w.KeyPress(Key.LeftCtrl, Ctl, PhysicalKey.ControlLeft, null); w.KeyPress(Key.LeftAlt, Ctl | Opt, PhysicalKey.AltLeft, null); Pump(0.1); Check("held keys are shown", Face() == "⌃⌥…", Face()); Shot("8c-shortcut-recording");
+            Keys_(Cmd, PhysicalKey.C, Key.C); Check("a shortcut of other apps is refused with a reason", w.RecordingKey && set.QuickKey == "CtrlAltS" && Said() == Loc.F("quick.own.no.apps", "⌘C"), Said()); Shot("8d-shortcut-refused");
+            Keys_(RawInputModifiers.None, PhysicalKey.Escape, Key.Escape); Check("Esc keeps the old one and leaves Settings open", !w.RecordingKey && Hotkey.On && App.QuickLabel == "⌃⌥S" && record.IsEffectivelyVisible);
+            Click(); Keys_(Opt | Cmd, PhysicalKey.K, Key.K); Check("own shortcut works and is saved", !w.RecordingKey && Hotkey.On && App.QuickLabel == "⌥⌘K" && set.QuickKey == "own:Alt+Cmd+K" && Settings.Load().QuickKey == set.QuickKey, set.QuickKey); Shot("8e-shortcut-own");
+            other = true; Click(); Keys_(Opt | Cmd, PhysicalKey.J, Key.J); Check("one that another app has is refused", w.RecordingKey && !Hotkey.On && set.QuickKey == "own:Alt+Cmd+K" && Said() == Loc.F("quick.own.no.taken", "⌥⌘J"), Said()); Shot("8f-shortcut-taken"); Click(); Check("the old one works again", Hotkey.On && App.QuickLabel == "⌥⌘K");
+            Click(); Check("⌘Q while recording doesn't quit, the next one does", w.QuitWasRecorded() && !w.RecordingKey && Hotkey.On && !w.QuitWasRecorded());
+            Click(); Keys_(Ctl | Opt, PhysicalKey.S, Key.S); Check("pressing a ready-made one chooses it", set.QuickKey == "CtrlAltS" && App.QuickLabel == "⌃⌥S");
+            Click(); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); Pump(0.3); Check("the next Esc closes Settings", !record.IsEffectivelyVisible || Avalonia.Controls.TopLevel.GetTopLevel(record) == null); Hotkey.Pretend = null;
+        }
         _ = w.Ask(Loc.T("main.delete.recycle.title"), Loc.P("main.delete.recycle.text", 1, "\"Kurulum.dmg\"", "28 MB", "1"), Loc.T("main.delete.ok"), true, "/Users/deniz/Downloads/Kurulum.dmg"); Shot("9-question"); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         // quitting while a move is still copying: asks, and waits until the move has ended
         using (var stop = new CancellationTokenSource())
@@ -250,9 +326,8 @@ static class MacTests
             w.MoveForTest = stop; var quit = w.EndMove(); Shot("9b-quit-move"); w.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null); Pump(0.3); bool stays = quit.IsCompleted && !quit.Result && !stop.IsCancellationRequested;
             quit = w.EndMove(); Pump(0.3); w.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null); Pump(0.4); bool waits = stop.IsCancellationRequested && !quit.IsCompleted; w.MoveForTest = null; Pump(0.4); Check("quit during a move: asks, cancels, waits", stays && waits && quit.IsCompleted && quit.Result, $"{stays} {waits} {quit.IsCompleted}");
         }
-        var q = new QuickWindow(w); q.Show(); Pump(0.3); q.KeyTextInput("tatil"); Pump(0.8); Check("quick search finds a file", q.GetVisualDescendants().OfType<ListBox>().First().ItemCount > 0); Shot("10-quick", q);
+        QuickShots(w, dir, Shot);
         // the keyboard in the folder tree: it survives a question and new rows, and a deleted row hands over to its neighbour
-        if (q.IsVisible) q.Close();
         void Press(Key k, RawInputModifiers m = RawInputModifiers.None) { w.KeyPress(k, m, PhysicalKey.None, null); w.KeyRelease(k, m, PhysicalKey.None, null); Pump(0.6); }
         w.Activate(); w.ShowInMap(Scanner.Walk(w.DriveRoots[0]).First(n => n.Name == "Ekran kaydı.mov")); Pump(1);
         var tree = w.GetVisualDescendants().OfType<ListBox>().First(l => l.IsVisible && l.SelectedItem is TreeRow); Node At() => (tree.SelectedItem as TreeRow)?.Node; var film = At(); var place = film.FullPath;
@@ -262,6 +337,7 @@ static class MacTests
         Press(Key.Up); Check("arrow keys go on from the same row", At()?.Name == "Doğum günü.mp4", At()?.Name); Press(Key.Down);
         File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(place), "Yeni.mov"), new byte[3 << 20]); w.NotifyChanged(new[] { place }); Pump(8, () => film.Parent.Children.Any(c => c.Name == "Yeni.mov")); Pump(4); Check("a live update shows the new file and leaves the keyboard", film.Parent.Children.Any(c => c.Name == "Yeni.mov") && tree.Items.OfType<TreeRow>().Any(r => r.Node.Name == "Yeni.mov") && tree.IsKeyboardFocusWithin && At()?.Name == film.Name, At()?.Name);
         Press(Key.Delete, RawInputModifiers.Shift); Press(Key.Enter); Pump(1); Check("a confirmed delete removes it and selects the next row", !File.Exists(place) && At() is Node next && next != film && tree.IsKeyboardFocusWithin, At()?.Name);
+        NameTests.Live(Check, w, Path.GetDirectoryName(place), Pump);
         foreach (var k in Loc.Missing) Check("text exists: " + k, false);
     }
 }

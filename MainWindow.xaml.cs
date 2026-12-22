@@ -167,10 +167,14 @@ public partial class MainWindow : Window
             ("Del", Loc.T("main.help.key.recycle")), ("Shift+Del", Loc.T("main.help.key.deleteperm")),
             ("Ctrl+M", Loc.T("main.help.key.move")), ("F5", Loc.T("main.help.key.refresh")),
             ("Backspace", Loc.T("main.help.key.up")), ("Alt+←", Loc.T("main.help.key.drives")),
-            ("Alt+S", Loc.T("main.help.key.quick")), ("Ctrl+Shift+Space", Loc.T("main.help.key.bigsearch")),
+            ("", Loc.T("main.help.key.quick")), ("Ctrl+Shift+Space", Loc.T("main.help.key.bigsearch")),
             ("Ctrl+1 / 2 / 3", Loc.T("main.help.key.tabs")), ("F1", Loc.T("main.help.key.help")),
             ("A – Z", Loc.T("main.help.key.type")), ("Ctrl+F5", Loc.T("main.help.key.rescan")),
         }, true);
+        // the quick search shortcut is the user's choice
+        var quick = KeysGrid.Children.OfType<TextBlock>().First(t => t.Text == "");
+        quick.TextTrimming = TextTrimming.CharacterEllipsis;
+        HelpOverlay.IsVisibleChanged += (s, e) => quick.Text = QuickKeyLabel() ?? Loc.T("quick.key.off");
     }
 
     static string FilesText(long n) => Loc.P("main.n.files", n, Fmt.Count(n));

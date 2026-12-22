@@ -154,6 +154,7 @@ public sealed class HitRow : Bindable
     {
         var name = a.Name;
         var r = new HitRow { App = a, Name = name, Folder = a.Running ? Loc.F("rows.app.running", a.Kind) : a.Kind, SizeText = "", DateText = "", KindText = a.Kind };
+        Fold.Original(name, ref mpos, ref mlen);   // found in the folded name
         if (mpos >= 0 && mlen > 0 && mpos + mlen <= name.Length) { r.Pre = name[..mpos]; r.Mid = name.Substring(mpos, mlen); r.Post = name[(mpos + mlen)..]; }
         else r.Pre = name;
         r.Icon = "\uE71D"; // app-list glyph (until the real icon arrives)

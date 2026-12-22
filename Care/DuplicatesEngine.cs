@@ -103,7 +103,7 @@ public sealed class DupGroup
     public long Wasted => Size * Math.Max(0, Files.Count - 1);
     public int CheckedCount { get { int n = 0; foreach (var f in Files) if (f.Checked) n++; return n; } }
     /// <summary>The most common file name in the group (used as the title).</summary>
-    public string Title => Files.GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.Length).First().Key;
+    public string Title => Files.GroupBy(f => f.Name, NameForm.IgnoreCase).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.Length).First().Key;
 }
 
 /// <summary>Search/verify progress. The engine updates the fields and the view polls them with a timer (no event flood).</summary>
@@ -799,7 +799,7 @@ public static partial class DuplicatesEngine
         foreach (var f in g.Files)
         {
             if (!f.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) return false;
-            var stem = System.IO.Path.GetFileNameWithoutExtension(f.Name);
+            var stem = NameForm.Nfc(System.IO.Path.GetFileNameWithoutExtension(f.Name));   // copies from another system can have their accents written differently
             int e = stem.Length - 1;
             while (e >= 0 && !char.IsDigit(stem[e])) e--;
             if (e < 0) return false;                                // no number

@@ -119,6 +119,7 @@ public sealed class SearchQuery
     {
         var q = new SearchQuery();
         if (string.IsNullOrWhiteSpace(text)) return q;
+        text = Fold.Compose(text);   // so filter words and extensions typed as letter + accent work too
         foreach (var raw in SplitTokens(JoinFilterColons(text)))
         {
             var t = raw.Trim();
@@ -218,9 +219,18 @@ public sealed class SearchQuery
     }
 }
 
-/// <summary>Lower-casing + Turkish/accent folding table.</summary>
+/// <summary>
+/// Lower-casing + Turkish/accent folding table. The same name can be written in two ways: "ö" as one character, or as "o"
+/// followed by the mark U+0308 (usual in Mac file names, also found in archives made on a Mac). Names and typed words are
+/// therefore brought to the first form before they are compared; the names themselves stay as they are on the disk.
+/// </summary>
 public static class Fold
 {
+    // letter << 16 | mark → the one character for both, and the way back; characters that Unicode always writes in parts
+    static readonly Dictionary<uint, char> Pairs = new();
+    static readonly Dictionary<char, uint> Halves = new();
+    static readonly Dictionary<char, string> Apart = new();
+    static readonly bool[] Special = new bool[65536];   // may belong to the letter before it, or is in Apart
     public static readonly char[] Map = Build();
     static char[] Build()
     {
@@ -233,10 +243,109 @@ public static class Fold
         S("\u015F\u0219", 's'); S("\u011F", 'g'); S("\u00FC\u00FB\u00F9\u00FA\u00FC", 'u'); S("\u00F6\u00F4\u00F2\u00F3\u00F5\u00F8", 'o'); S("\u00E7\u0107", 'c');
         S("\u00E2\u00E0\u00E1\u00E4\u00E3\u00E5", 'a'); S("\u00EE\u00EC\u00ED\u00EF", 'i'); S("\u00E9\u00E8\u00EA\u00EB", 'e'); S("\u00F1", 'n'); S("\u00FD", 'y'); S("\u017E", 'z');
         m['_'] = ' '; m['-'] = ' ';
+        AddForms(m);
         return m;
     }
+
+    static void AddForms(char[] m)
+    {
+        var parts = new Dictionary<string, char>(StringComparer.Ordinal);
+        for (int i = 0xC0; i < 0xFFF0; i++)
+        {
+            // left out: Chinese characters, Korean syllables (calculated in Join), halves of longer characters, private use
+            if (i == 0x3400) i = 0xA000; else if (i == 0xAC00) i = 0xF900;
+            var one = ((char)i).ToString(); string d, w;
+            try { d = one.Normalize(System.Text.NormalizationForm.FormD); w = one.Normalize(); } catch (ArgumentException) { continue; }
+            if (d == one || d.Any(char.IsSurrogate)) continue;
+#if MAC
+            // accents don't matter for any letter, not only for those in the table above
+            if (d.Length > 1 && char.IsLetter((char)i) && d.Skip(1).All(IsMark)) m[i] = m[d[0]];
+            else
+#endif
+            if (w.Length == 1 && w[0] != i) m[i] = m[w[0]];   // a second code for the same character
+            if (w.Length > 1) { Apart[(char)i] = w; Special[i] = true; }
+            else if (w[0] == i && d.Length > 1) parts[d] = (char)i;
+        }
+        foreach (var (d, c) in parts)
+        {
+            char a = d[0];
+            if (d.Length > 2 && !parts.TryGetValue(d[..^1], out a)) continue;
+            uint key = (uint)a << 16 | d[^1]; Pairs[key] = c; Halves[c] = key; Special[d[^1]] = true;
+        }
+        for (int i = 0x300; i < 0x370; i++) Special[i] = true;
+        for (int i = 0x1161; i <= 0x1175; i++) Special[i] = true;
+        for (int i = 0x11A8; i <= 0x11C2; i++) Special[i] = true;
+    }
+
+    static bool IsMark(char c) => c >= '\u0300' && c < '\u0370';
+
+    /// <summary>Joins a mark (or the next part of a Korean syllable) to the character before it.</summary>
+    static bool Join(ref char a, char b)
+    {
+        if (b >= '\u1161' && b <= '\u11C2')
+        {
+            if (b <= '\u1175' && a >= '\u1100' && a <= '\u1112') { a = (char)(0xAC00 + ((a - 0x1100) * 21 + b - 0x1161) * 28); return true; }
+            if (b >= '\u11A8' && a >= '\uAC00' && a <= '\uD7A3' && (a - 0xAC00) % 28 == 0) { a = (char)(a + b - 0x11A7); return true; }
+            return false;
+        }
+        if (Pairs.TryGetValue((uint)a << 16 | b, out var c)) { a = c; return true; }
+        // several marks in another order: "ê" + dot below is "ẹ" + circumflex
+        if (Halves.TryGetValue(a, out var h) && Pairs.TryGetValue(h & 0xFFFF0000 | b, out c) && Pairs.TryGetValue((uint)c << 16 | h & 0xFFFF, out c)) { a = c; return true; }
+        return false;
+    }
+
+    /// <summary>Writes s with joined marks (room for 3 × its length needed); marks that fit no letter are left out. 'at': where each character starts in s.</summary>
+    static int Compose(ReadOnlySpan<char> s, Span<char> to, Span<int> at)
+    {
+        int k = 0;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (Special[c])
+            {
+                if (k > 0 && Join(ref to[k - 1], c) || IsMark(c)) continue;
+                if (Apart.TryGetValue(c, out var parts)) { foreach (var p in parts) { if (!at.IsEmpty) at[k] = i; to[k++] = p; } continue; }
+            }
+            if (!at.IsEmpty) at[k] = i;
+            to[k++] = c;
+        }
+        return k;
+    }
+
+    static bool NeedsCompose(ReadOnlySpan<char> s)
+    {
+        if (!s.ContainsAnyInRange('\u0300', '\uFFFF')) return false;   // almost every name ends here
+        foreach (var c in s) if (Special[c]) return true;
+        return false;
+    }
+
+    /// <summary>The name with joined marks: the name itself when there is nothing to join, otherwise written into buf (no allocation).</summary>
+    public static ReadOnlySpan<char> Plain(string s, ref char[] buf)
+    {
+        if (!NeedsCompose(s)) return s;
+        if (buf == null || buf.Length < s.Length * 3) buf = new char[Math.Max(768, s.Length * 3)];
+        return buf.AsSpan(0, Compose(s, buf, default));
+    }
+
+    public static string Compose(string s)
+    {
+        if (s == null || !NeedsCompose(s)) return s;
+        char[] buf = null; return Plain(s, ref buf).ToString();
+    }
+
+    /// <summary>Turns a position in the joined form into the one in the original name, marks included (for highlighting).</summary>
+    public static void Original(string name, ref int pos, ref int len)
+    {
+        if (pos < 0 || len <= 0 || !NeedsCompose(name)) return;
+        var at = new int[name.Length * 3 + 1];
+        int k = Compose(name, new char[name.Length * 3], at); at[k] = name.Length;
+        if (pos + len > k) return;
+        int start = pos == 0 ? 0 : at[pos]; len = at[pos + len] - start; pos = start;
+    }
+
     public static string Str(string s)
     {
+        s = Compose(s);
         var a = new char[s.Length];
         for (int i = 0; i < s.Length; i++) a[i] = Map[s[i]];
         return new string(a);
@@ -261,7 +370,7 @@ public sealed class SearchIndex
     public IReadOnlyList<Node> Roots { get; private set; } = Array.Empty<Node>();
 
     /// <summary>Paths the user opened before (ranked higher).</summary>
-    public HashSet<string> Favored = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Favored = new(NameForm.Paths);
 
     // User folders: the English names below, plus the Turkish Windows names (matching data in Strings.tr.txt, match.search.userfolders)
     static readonly string[] UserNames = { "desktop", "downloads", "documents", "pictures", "videos", "music", "onedrive" };
@@ -281,6 +390,7 @@ public sealed class SearchIndex
         var user = new HashSet<string>(UserNames.Concat(Loc.Turkish("match.search.userfolders")), StringComparer.OrdinalIgnoreCase);
         // the Start Menu folder: English name plus the Turkish Windows name (matching data in Strings.tr.txt, match.search.startmenu)
         var startMenu = new HashSet<string>(Loc.Turkish("match.search.startmenu").Prepend("Start Menu"), StringComparer.OrdinalIgnoreCase);
+        var userSpan = user.GetAlternateLookup<ReadOnlySpan<char>>(); var startSpan = startMenu.GetAlternateLookup<ReadOnlySpan<char>>(); char[] buf = null;
         var st = new Stack<(Node n, byte inf, byte d)>();
         foreach (var r in rs)
         {
@@ -296,10 +406,11 @@ public sealed class SearchIndex
                     byte ci = inf;
                     if (c.IsDir)
                     {
+                        var cn = Fold.Plain(c.Name, ref buf);
                         if (noise.Contains(c.Name) || c.Name.StartsWith('$') || (c.Name.StartsWith('.') && c.Name.Length > 1)) ci |= 1;
-                        if (d <= 3 && user.Contains(c.Name)) ci |= 2;
+                        if (d <= 3 && userSpan.Contains(cn)) ci |= 2;
                         if (string.Equals(c.Name, "AppData", StringComparison.OrdinalIgnoreCase)) ci |= 1;
-                        if (startMenu.Contains(c.Name)) ci = (byte)((ci & ~1) | 2);
+                        if (startSpan.Contains(cn)) ci = (byte)((ci & ~1) | 2);
                     }
                     st.Push((c, ci, (byte)Math.Min(255, d + 1)));
                 }
@@ -340,7 +451,7 @@ public sealed class SearchIndex
 
     const int SAcroExact = 760, SExact = 1000, SPrefix = 700, SWord = 520, SSub = 320, SAcro = 260, SFuzzy1 = 180, SFuzzy2 = 110, SAncestor = 140;
 
-    static bool IsBoundary(string s, int i)
+    static bool IsBoundary(ReadOnlySpan<char> s, int i)
     {
         if (i == 0) return true;
         char p = s[i - 1], c = s[i];
@@ -351,7 +462,7 @@ public sealed class SearchIndex
     }
 
     /// <summary>Word start for acronyms: after a space/_/-, or a lower→UPPER transition (a dot doesn't count).</summary>
-    static bool IsWordStart(string s, int i)
+    static bool IsWordStart(ReadOnlySpan<char> s, int i)
     {
         if (i == 0) return true;
         char p = s[i - 1], c = s[i];
@@ -362,7 +473,7 @@ public sealed class SearchIndex
     }
 
     /// <summary>Scores how a term occurs in a name; 0 if it doesn't.</summary>
-    static int MatchToken(string name, string tok, out int pos, bool allowFuzzy)
+    static int MatchToken(ReadOnlySpan<char> name, string tok, out int pos, bool allowFuzzy)
     {
         var map = Fold.Map;
         int n = name.Length, m = tok.Length;
@@ -430,7 +541,7 @@ public sealed class SearchIndex
     }
 
     /// <summary>Minimum number of edits for tok to match a prefix starting at name[start..] (k+1 if more than k).</summary>
-    static int ApproxPrefix(string name, int start, string tok, int k, char[] map)
+    static int ApproxPrefix(ReadOnlySpan<char> name, int start, string tok, int k, char[] map)
     {
         int m = tok.Length, n = Math.Min(name.Length - start, m + k);
         if (n < m - k) return k + 1;
@@ -459,7 +570,7 @@ public sealed class SearchIndex
     }
 
     /// <summary>Sellers algorithm: minimum number of edits for tok to occur in name (k+1 if more than k).</summary>
-    static int ApproxSubstring(string name, string tok, int k, char[] map)
+    static int ApproxSubstring(ReadOnlySpan<char> name, string tok, int k, char[] map)
     {
         int m = tok.Length, n = name.Length;
         if (n < m - k) return k + 1;
@@ -504,7 +615,7 @@ public sealed class SearchIndex
         return Math.Min(best, k + 1);
     }
 
-    static bool ContainsFolded(string name, string tok)
+    static bool ContainsFolded(ReadOnlySpan<char> name, string tok)
     {
         var map = Fold.Map;
         int n = name.Length, m = tok.Length;
@@ -647,6 +758,7 @@ public sealed class SearchIndex
             int start = p * chunk, end = Math.Min(all.Length, start + chunk);
             var local = new List<SearchHit>();
             int minKept = int.MinValue; int cnt = 0;
+            char[] buf = null, buf2 = null;   // names with joined marks (own name, parent folders)
             for (int i = start; i < end; i++)
             {
                 var n = all[i];
@@ -659,7 +771,7 @@ public sealed class SearchIndex
                 if (q.MinDate > 0 && n.LastWrite < q.MinDate) continue;
                 if (empty && n.IsDir && !onlyDirs) continue;
 
-                string name = n.Name;
+                var name = Fold.Plain(n.Name, ref buf);
                 int score = 0, mpos = -1, mlen = 0;
                 if (!empty)
                 {
@@ -683,7 +795,7 @@ public sealed class SearchIndex
                             if ((missMask & (1 << Math.Min(t, 30))) == 0) continue;
                             int a = 0; bool found = false;
                             for (var par = n.Parent; par != null && a < 8; par = par.Parent, a++)
-                                if (ContainsFolded(par.Name, tokens[t])) { found = true; break; }
+                                if (ContainsFolded(Fold.Plain(par.Name, ref buf2), tokens[t])) { found = true; break; }
                             if (found) score += SAncestor - a * 10; else ok = false;
                         }
                     }
@@ -694,7 +806,7 @@ public sealed class SearchIndex
                         if (s == 0) { ok = false; break; }
                         int need = pt.Length - 2;
                         for (var par = n.Parent; par != null && need >= 0; par = par.Parent)
-                            if (ContainsFolded(par.Name, pt[need])) need--;
+                            if (ContainsFolded(Fold.Plain(par.Name, ref buf2), pt[need])) need--;
                         if (need >= 0) { ok = false; break; }
                         score += s + 200;
                         if (mpos < 0 && pos >= 0) { mpos = pos; mlen = pt[^1].Length; }
@@ -723,7 +835,7 @@ public sealed class SearchIndex
                 if (scopeFold != null)
                 {
                     bool f = false;
-                    for (var par = n.Parent; par != null; par = par.Parent) if (ContainsFolded(par.Name, scopeFold)) { f = true; break; }
+                    for (var par = n.Parent; par != null; par = par.Parent) if (ContainsFolded(Fold.Plain(par.Name, ref buf2), scopeFold)) { f = true; break; }
                     if (!f) continue;
                 }
 
@@ -753,6 +865,7 @@ public sealed class SearchIndex
         var res = partial.SelectMany(x => x).ToList();
         res.Sort((a, b) => { int c = b.Score.CompareTo(a.Score); return c != 0 ? c : b.Node.Size.CompareTo(a.Node.Size); });
         if (res.Count > limit) res.RemoveRange(limit, res.Count - limit);
+        foreach (var h in res) Fold.Original(h.Node.Name, ref h.MatchPos, ref h.MatchLen);
         return res;
     }
 }

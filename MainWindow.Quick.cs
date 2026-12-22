@@ -48,24 +48,63 @@ public partial class MainWindow
         ("", Loc.T("quick.key.off"), 0, 0),
     };
 
-    /// <summary>Registers the quick-search hotkey according to the settings.</summary>
-    void RegisterQuick()
+    IntPtr _quickLayout;   // the keyboard layout the label and the key code were read with
+    DispatcherTimer _layoutWatch;
+
+    /// <summary>The shortcut the settings ask for: a ready-made one, the user's own, or Alt+S if the saved value can't be used.</summary>
+    (string key, string label, uint mods, uint vk) QuickKeyNow()
     {
-        if (_tray == null) { _quickOk = false; return; }
-        var k = QuickKeys.FirstOrDefault(q => q.key == (_settings.QuickKey ?? ""));
-        if (k.label == null) k = QuickKeys[0];
-        _quickOk = k.vk != 0 && _tray.RegisterQuickHotkey(k.mods, k.vk);
-        if (k.vk == 0) _tray.RegisterQuickHotkey(0, 0);
-        if (k.vk != 0 && !_quickOk)
-            NotifyMessage(Loc.T("notice.hotkey.title"), Loc.F("quick.key.taken", k.label), warning: true);
+        var saved = _settings.QuickKey ?? "";
+        if (KeyCombo.Parse(saved) is KeyCombo c)
+        {
+            if (_quickLayout == IntPtr.Zero) _quickLayout = WinKeys.Layout;
+            uint vk = WinKeys.Vk(c.Key, _quickLayout);
+            if (vk != 0 && c.Refusal(WinKeys.Letter(c.Key, _quickLayout)) == null) return (saved, c.Label(WinKeys.Cap(c.Key, _quickLayout)), WinKeys.Mods(c.Mods), vk);
+        }
+        var k = QuickKeys.FirstOrDefault(q => q.key == saved);
+        return k.label == null ? QuickKeys[0] : k;
+    }
+
+    /// <summary>Registers the quick-search hotkey according to the settings. False if another program has it.</summary>
+    bool RegisterQuick(bool quiet = false)
+    {
+        if (_tray == null) { _quickOk = TestRun && QuickKeyNow().vk != 0; return true; }   // tests never register a real one
+        _quickLayout = WinKeys.Layout;
+        var k = QuickKeyNow();
+        bool ok = _tray.RegisterQuickHotkey(k.mods, k.vk);
+        _quickOk = ok && k.vk != 0;
+        if (!ok && !quiet) NotifyMessage(Loc.T("notice.hotkey.title"), Loc.F("quick.key.taken", k.label), warning: true);
+        _tray.SetTip(QuickKeyLabel() is string ql ? Loc.F("tray.tip.quick", ql) : _hotkeyOk ? Loc.T("tray.tip.hotkey") : AppPaths.Name);
+        // an own shortcut belongs to a place on the keyboard: with another layout that place has another letter and code
+        if (_layoutWatch == null) { _layoutWatch = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) }; _layoutWatch.Tick += (_, _) => LayoutCheck(); }
+        _layoutWatch.IsEnabled = KeyCombo.Parse(_settings.QuickKey) != null;
+        return ok;
+    }
+
+    void LayoutCheck()
+    {
+        if (_recording || _tray == null || WinKeys.Layout == _quickLayout) return;
+        var old = QuickKeyNow(); _quickLayout = WinKeys.Layout; var now = QuickKeyNow();
+        if (now == old && _quickOk) return;
+        RegisterQuick(quiet: true);
+        UpdateLaunch();
+        _showQuickKey?.Invoke();
+    }
+
+    /// <summary>Changes the shortcut and saves it. If another program has it nothing changes and the old one works on: false.</summary>
+    bool ChooseQuick(string key)
+    {
+        var old = _settings.QuickKey;
+        _settings.QuickKey = key;
+        bool ok = RegisterQuick(quiet: true);
+        if (!ok) { _settings.QuickKey = old; RegisterQuick(quiet: true); }
+        else if (!TestRun) _settings.Save();
+        UpdateLaunch();
+        return ok;
     }
 
     /// <summary>Name of the active quick-search hotkey (null if none).</summary>
-    string QuickKeyLabel()
-    {
-        if (!_quickOk) return null;
-        return QuickKeys.FirstOrDefault(q => q.key == _settings.QuickKey).label;
-    }
+    string QuickKeyLabel() => _quickOk ? QuickKeyNow().label : null;
 
     void ShowQuickSearch()
     {

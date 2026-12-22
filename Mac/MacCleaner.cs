@@ -218,19 +218,26 @@ public static class MacPrograms
     public static bool Named(string program, string who) => program.StartsWith(who, StringComparison.OrdinalIgnoreCase)
         && (program.Length == who.Length || char.IsDigit(program[who.Length]) || program[who.Length] is '.' or '-');
 
+    /// <summary>
+    /// The apps these programs belong to; helpers inside count as their app. Not simctl: Tidy itself asks it about simulators, and
+    /// Xcode isn't open because of that.
+    /// </summary>
+    internal static HashSet<string> Apps(IEnumerable<string> programs)
+    {
+        var apps = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in programs.Where(p => !p.EndsWith("/Contents/Developer/usr/bin/simctl", StringComparison.Ordinal)))
+            if (path.IndexOf(".app/", StringComparison.OrdinalIgnoreCase) is > 0 and var i) apps.Add(path[..(i + 4)]);
+        return apps;
+    }
+
     static void Read()
     {
         _names = null;
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var apps = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            foreach (var path in MacNative.RunningPrograms() ?? new())
-            {
-                names.Add(Path.GetFileName(path));
-                int i = path.IndexOf(".app/", StringComparison.OrdinalIgnoreCase); if (i > 0) apps.Add(path[..(i + 4)]);   // helpers inside count as their app
-            }
+            var open = MacNative.RunningPrograms() ?? new(); var names = open.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (!names.Contains(Path.GetFileName(Environment.ProcessPath))) return;   // Tidy doesn't even see itself: the list is no good
-            _ids = new(apps.Select(MacNative.BundleId).Where(x => x != null), StringComparer.OrdinalIgnoreCase); _names = names;
+            _ids = new(Apps(open).Select(MacNative.BundleId).Where(x => x != null), StringComparer.OrdinalIgnoreCase); _names = names;
         }
         catch (Exception e) { App.LogError(e); }
     }

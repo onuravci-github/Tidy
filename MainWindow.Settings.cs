@@ -15,6 +15,7 @@ public partial class MainWindow
 
     void ShowSettings()
     {
+        StopRecording();
         if (_settingsOverlay != null) { Root.Children.Remove(_settingsOverlay); _settingsOverlay = null; }
         var ov = new Grid { Background = new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)) };
         Grid.SetRowSpan(ov, 3);
@@ -75,27 +76,8 @@ public partial class MainWindow
         AddCreapsSettings(body);
 
         // --- quick-search hotkey ---
-        body.Children.Add(Section(Loc.T("settings.hotkey.section")));
-        var keyNote = new TextBlock { Foreground = Res("TextDim"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
-        void KeyNote()
-        {
-            var lbl = QuickKeyLabel();
-            keyNote.Text = (_settings.QuickKey ?? "") == "" ? Loc.T("settings.hotkey.off")
-                : lbl != null ? Loc.F("settings.hotkey.active", lbl)
-                : Loc.T("settings.hotkey.taken");
-            keyNote.Foreground = (_settings.QuickKey ?? "") != "" && lbl == null ? Res("Io") : Res("TextDim");
-        }
-        body.Children.Add(Choices(QuickKeys.Select(k => (k.key, k.label)).ToArray(), _settings.QuickKey ?? "", key =>
-        {
-            _settings.QuickKey = key;
-            if (!TestRun) _settings.Save();
-            RegisterQuick();
-            UpdateLaunch();
-            KeyNote();
-        }));
-        KeyNote();
-        body.Children.Add(keyNote);
-        body.Children.Add(new TextBlock { Text = Loc.T("settings.hotkey.note"), Foreground = Res("TextFaint"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+        body.Children.Add(_quickKeySection = Section(Loc.T("settings.hotkey.section")));
+        body.Children.Add(QuickKeySettings());
 
         // --- memory ---
         body.Children.Add(Section(Loc.T("settings.memory.section")));
@@ -105,6 +87,7 @@ public partial class MainWindow
         body.Children.Add(new TextBlock { Text = Loc.T("settings.memory.note"), Foreground = Res("TextFaint"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
 
         var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body };
+        _settingsScroll = sv;
         Grid.SetRow(sv, 1);
         root.Children.Add(sv);
 
@@ -131,6 +114,7 @@ public partial class MainWindow
     void CloseSettings()
     {
         if (_settingsOverlay == null) return;
+        StopRecording(); _showQuickKey = null; _quickKeySection = null; _settingsScroll = null;
         Root.Children.Remove(_settingsOverlay);
         _settingsOverlay = null;
     }

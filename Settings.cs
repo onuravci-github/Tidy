@@ -18,7 +18,7 @@ public sealed class Settings
     public int SmallFileKB { get; set; } = 25;
     /// <summary>Settings file version (used to upgrade old defaults).</summary>
     public int Version { get; set; }   // 0 if missing from the file → Load upgrades old defaults; Save always writes 2
-    /// <summary>Hotkey for the small quick-search window: "AltS", "CtrlShiftSpace", "AltQ" or "" (off).</summary>
+    /// <summary>Hotkey for the small quick-search window: a ready-made one ("AltS", "AltQ"…), a recorded one ("own:Ctrl+Alt+K", see KeyCombo) or "" (off).</summary>
     public string QuickKey { get; set; } = "AltS";
     /// <summary>Whether to show the colored box map (treemap) in disk analysis (off by default).</summary>
     public bool ShowMap { get; set; }
@@ -76,14 +76,14 @@ public sealed class Settings
     public void AddRecent(string q)
     {
         q = q.Trim(); if (q.Length < 2) return;
-        Recent.RemoveAll(x => string.Equals(x, q, StringComparison.OrdinalIgnoreCase));
+        Recent.RemoveAll(x => NameForm.IgnoreCase.Equals(x, q));
         Recent.Insert(0, q);
         if (Recent.Count > 10) Recent.RemoveRange(10, Recent.Count - 10);
     }
 
     public void AddFavored(string path)
     {
-        Favored.RemoveAll(x => string.Equals(x, path, StringComparison.OrdinalIgnoreCase));
+        Favored.RemoveAll(x => NameForm.Paths.Equals(x, path));
         Favored.Insert(0, path);
         if (Favored.Count > 400) Favored.RemoveRange(400, Favored.Count - 400);
     }

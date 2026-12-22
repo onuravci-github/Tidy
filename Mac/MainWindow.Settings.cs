@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace Tidy;
 
@@ -28,10 +29,14 @@ public partial class MainWindow
         var w = new WrapPanel(); w.Children.AddRange(chips); return w;
     }
 
-    public void ShowSettings()
+    public void ShowSettings() => ShowSettings(false);
+
+    /// <param name="atShortcut">Scrolls to the quick search shortcut.</param>
+    public void ShowSettings(bool atShortcut)
     {
-        if (_settingsLayer != null) return;
-        void Close_() { Root.Children.Remove(_settingsLayer); _settingsLayer = null; }
+        void ToShortcut() => Dispatcher.UIThread.Post(() => { if (_quickKeySection?.Parent is StackPanel { Parent: ScrollViewer v } p && _quickKeySection.TranslatePoint(default, p) is { } at) v.Offset = new Vector(0, at.Y); }, DispatcherPriority.Loaded);
+        if (_settingsLayer != null) { if (atShortcut) ToShortcut(); return; }
+        void Close_() { StopRecording(); _showQuickKey = null; _quickKeySection = null; Root.Children.Remove(_settingsLayer); _settingsLayer = null; }
         var b = new StackPanel();
         string Native(string l) => Loc.All(l).TryGetValue("settings.language.native", out var n) ? n : l;
         b.Children.Add(Section(Loc.T("settings.language.section")));
@@ -59,16 +64,8 @@ public partial class MainWindow
         var check = Ui.Button(null, Loc.T("settings.updates.check"), () => _ = MacUpdate.Check(_settings, true, t => ver.Text = t)); check.IsVisible = MacUpdate.CanUpdate;
         b.Children.Add(Ui.Grid("*,Auto", "Auto", (ver, 0, 0), (check, 1, 0)));
 
-        b.Children.Add(Section(Loc.T("settings.hotkey.section")));
-        var note = Ui.Text("", 12, "TextDim", wrap: true);
-        void Note()
-        {
-            bool off = string.IsNullOrEmpty(_settings.QuickKey);
-            note.Text = off ? Loc.T("settings.hotkey.off") : App.QuickLabel != null ? Loc.F("settings.hotkey.active", App.QuickLabel) : Loc.T("settings.hotkey.taken");
-            note.Foreground = Ui.Res(!off && App.QuickLabel == null ? "Io" : "TextDim");
-        }
-        b.Children.Add(Choices(App.QuickKeys.Select(k => (k.key, k.key == "" ? Loc.T("quick.key.off") : k.label)).ToArray(), _settings.QuickKey ?? "", k => { _settings.QuickKey = k; _settings.Save(); App.RegisterQuick(); UpdateLaunch(); Note(); }));
-        Note(); b.Children.Add(note);
+        b.Children.Add(_quickKeySection = Section(Loc.T("settings.hotkey.section")));
+        b.Children.Add(QuickKeySettings());
 
         b.Children.Add(Section(Loc.T("settings.memory.section")));
         b.Children.Add(Ui.Text(Loc.T("settings.memory.desc"), 12, "TextDim", margin: new Thickness(0, 0, 0, 8), wrap: true));
@@ -86,7 +83,8 @@ public partial class MainWindow
         var ok = Ui.Button(null, Loc.T("settings.ok"), Close_, "accent"); ok.MinWidth = 110; ok.HorizontalAlignment = HorizontalAlignment.Right;
         var foot = new Panel { Children = { quit, ok }, Margin = new Thickness(0, 18, 0, 0) };
         b.Margin = new Thickness(0, 0, 16, 0);
-        _settingsLayer = Overlay(Ui.Grid("*", "Auto,*,Auto", (Ui.Text(Loc.T("settings.title"), 19, weight: FontWeight.SemiBold), 0, 0), (new ScrollViewer { Content = b }, 0, 1), (foot, 0, 2)), 660, Close_);
+        _settingsLayer = Overlay(Ui.Grid("*", "Auto,*,Auto", (Ui.Text(Loc.T("settings.title"), 19, weight: FontWeight.SemiBold), 0, 0), (new ScrollViewer { Content = b, Margin = new Thickness(0, 8, 0, 0) }, 0, 1), (foot, 0, 2)), 660, Close_);
+        if (atShortcut) ToShortcut();
     }
 
     const string FeedbackAddress = "creapsgame@gmail.com";
@@ -119,7 +117,7 @@ public partial class MainWindow
         {
             ("⌘F", Loc.T("main.help.key.find")), ("Return", Loc.T("main.help.key.open")), ("⌘Return / ⌘E", Loc.T("main.help.key.explorer")), ("Space", Loc.T("mac.menu.quicklook")), ("⌘C", Loc.T("main.help.key.copy")),
             ("⌘⌫", Loc.T("main.help.key.recycle")), ("⌥⌘⌫", Loc.T("main.help.key.deleteperm")), ("⇧⌘M", Loc.T("main.help.key.move")), ("⌘R", Loc.T("main.help.key.refresh")), ("⌘↑", Loc.T("main.help.key.up")),
-            ("⌘1 / 2 / 3", Loc.T("main.help.key.tabs")), (App.QuickLabel ?? "⌃⌥S", Loc.T("main.help.key.quick")), ("⌘,", Loc.T("settings.title")),
+            ("⌘1 / 2 / 3", Loc.T("main.help.key.tabs")), (App.QuickLabel ?? Loc.T("quick.key.off"), Loc.T("main.help.key.quick")), ("⌘,", Loc.T("settings.title")),
         }, 160);
         var ok = Ui.Button(null, Loc.T("ui.help.ok"), Close_, "accent"); ok.MinWidth = 120; ok.HorizontalAlignment = HorizontalAlignment.Right; ok.Margin = new Thickness(0, 18, 0, 0);
         layer = Overlay(Ui.Grid("*", "Auto,*,Auto", (Ui.Col(4, Ui.Text(Loc.T("ui.help.title"), 18, weight: FontWeight.SemiBold), Ui.Text(Loc.T("ui.help.sub"), 13, "TextDim")), 0, 0), (new ScrollViewer { Content = b }, 0, 1), (ok, 0, 2)), 780, Close_, Close_);

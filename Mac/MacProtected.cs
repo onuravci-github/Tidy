@@ -24,6 +24,8 @@ public static class Protected
         "Library/Mobile Documents", "Library/CloudStorage", "Library/Mail", "Library/Messages", "Library/Keychains", "Library/Photos", "Library/Calendars",
         "Library/Contacts", "Library/Notes", "Library/Safari", "Library/Accounts", "Library/Passes", "Library/Reminders", "Library/Group Containers",
         "Library/Application Support/AddressBook", "Library/Application Support/MobileSync", "Library/Application Support/Steam",
+        // released builds, Xcode's own settings, and simulators, which only Xcode's tool may delete
+        "Library/Developer/Xcode/Archives", "Library/Developer/Xcode/UserData", "Library/Developer/CoreSimulator/Devices", ".android/avd",
         ".ssh", ".gnupg", ".config", ".Trash",
     }.Select(r => Path.Combine(Home, r.Replace('/', Sep))).Append(Norm(AppContext.BaseDirectory)).ToArray();
 

@@ -30,7 +30,7 @@
 
   <!-- shared with Windows -->
   <ItemGroup>
-    <Compile Include="..\Model.cs;..\Search.cs;..\Settings.cs;..\AppPaths.cs;..\LegacyNames.cs;..\UpdateCheck.cs;..\Rows.cs;..\SideLists.cs;..\TreemapCore.cs;..\MainWindow.LiveCore.cs" LinkBase="Shared" />
+    <Compile Include="..\Model.cs;..\Search.cs;..\Settings.cs;..\KeyCombo.cs;..\AppPaths.cs;..\LegacyNames.cs;..\UpdateCheck.cs;..\Rows.cs;..\SideLists.cs;..\TreemapCore.cs;..\MainWindow.LiveCore.cs" LinkBase="Shared" />
     <Compile Include="..\Localization\Loc.cs;..\Care\SafeDelete.cs;..\Care\ChangeLog.cs;..\Care\DuplicatesEngine.cs" LinkBase="Shared" />
     <EmbeddedResource Include="Strings.mac.en.txt" LogicalName="Tidy.Strings.mac.en.txt" WithCulture="false" />
     <EmbeddedResource Include="Strings.mac.tr.txt" LogicalName="Tidy.Strings.mac.tr.txt" WithCulture="false" />

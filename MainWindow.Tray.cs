@@ -34,7 +34,6 @@ public partial class MainWindow
             _hotkeyOk = _tray.RegisterHotkey(TrayIcon.MOD_CONTROL | TrayIcon.MOD_SHIFT, 0x20 /* Space */);
             _tray.QuickHotkeyPressed += ShowQuickSearch;
             RegisterQuick();
-            _tray.SetTip(QuickKeyLabel() is string ql ? Loc.F("tray.tip.quick", ql) : _hotkeyOk ? Loc.T("tray.tip.hotkey") : AppPaths.Name);
         }
         catch { _tray = null; }
         Closed += (s, e) => { _tray?.Dispose(); _tray = null; };
@@ -70,6 +69,7 @@ public partial class MainWindow
 
     void OnHotkey()
     {
+        if (_recording) { SayRecording(Loc.F("quick.own.no.tidy", "Ctrl+Shift+Space")); return; }
         // pressed again while open and in front: hide
         if (IsVisible && IsActive && WindowState != WindowState.Minimized && SearchView.Visibility == Visibility.Visible && _settings.Tray)
         { HideToTray(); return; }
@@ -118,6 +118,7 @@ public partial class MainWindow
     {
         var m = new ContextMenu();
         m.Items.Add(MI(Loc.T("tray.menu.quick"), "\uE721", ShowQuickSearch, QuickKeyLabel()));
+        m.Items.Add(MI(Loc.T("tray.menu.shortcut"), "\uE765", ShowQuickKeySettings));
         m.Items.Add(MI(Loc.T("tray.menu.open"), "\uEDA2", () => { _openedByHotkey = false; BringToFront(false); }));
         m.Items.Add(MI(Loc.T("tray.menu.care"), "\uE90F", () => { _openedByHotkey = false; BringToFront(false); ShowCareMode(null); }));
         m.Items.Add(MI(Loc.T("tray.menu.settings"), "\uE713", () => { _openedByHotkey = false; BringToFront(false); ShowSettings(); }));

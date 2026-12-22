@@ -110,6 +110,42 @@ public readonly record struct DirEntry(string Name, bool Dir, bool Reparse, long
     public long OwnLength => Math.Max(Size, Length);
 }
 
+/// <summary>
+/// The same name or path can be written with "ö" as one character or as "o" + a mark. macOS treats both as the same file and
+/// reports either one, so on a Mac paths from different places are compared without that difference. Only for comparing:
+/// what is opened or deleted always keeps the spelling read from the disk.
+/// </summary>
+public static class NameForm
+{
+    /// <summary>The spelling with one character per letter (the same string when there is nothing to change).</summary>
+    public static string Nfc(string s)
+    {
+        if (s == null || !s.AsSpan().ContainsAnyInRange('\u0300', '\uFFFF')) return s;
+        try { return s.Normalize(); } catch (ArgumentException) { return s; }   // not valid Unicode
+    }
+
+    public static readonly IEqualityComparer<string> Exact = new Comparer(StringComparer.Ordinal), IgnoreCase = new Comparer(StringComparer.OrdinalIgnoreCase);
+    /// <summary>For full paths, upper/lower case ignored. NTFS keeps the two spellings apart, macOS doesn't.</summary>
+#if MAC
+    public static readonly IEqualityComparer<string> Paths = IgnoreCase;
+#else
+    public static readonly IEqualityComparer<string> Paths = StringComparer.OrdinalIgnoreCase;
+#endif
+
+    /// <summary>Is the path this folder or something inside it? Upper/lower case and the spelling of accents don't matter.</summary>
+    public static bool IsUnder(string path, string folder)
+    {
+        path = Nfc(path); folder = Nfc(folder); char sep = Path.DirectorySeparatorChar;
+        return path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && (path.Length == folder.Length || folder.EndsWith(sep) || path[folder.Length] == sep);
+    }
+
+    sealed class Comparer(StringComparer by) : IEqualityComparer<string>
+    {
+        public bool Equals(string a, string b) => by.Equals(a, b) || by.Equals(Nfc(a), Nfc(b));
+        public int GetHashCode(string s) => by.GetHashCode(Nfc(s));
+    }
+}
+
 /// <summary>Extension → short id table. 0 = no extension.</summary>
 public static class ExtTable
 {
@@ -131,7 +167,7 @@ public static class ExtTable
         for (int i = 0; i < span.Length; i++) { char c = span[i]; if (c == ' ') return 0; low[i] = char.ToLowerInvariant(c); }
         // most extensions are already in the table: look them up without allocating a new string
         if (_spanIds.TryGetValue(low, out var id)) return id;
-        string ext = low.ToString();
+        string ext = Fold.Compose(low.ToString());
         lock (_lock)
         {
             if (_ids.TryGetValue(ext, out id)) return id;
@@ -141,7 +177,7 @@ public static class ExtTable
         }
     }
 
-    public static ushort Find(string ext) => _ids.TryGetValue(ext.TrimStart('.').ToLowerInvariant(), out var id) ? id : (ushort)0xFFFF;
+    public static ushort Find(string ext) => _ids.TryGetValue(Fold.Compose(ext.TrimStart('.').ToLowerInvariant()), out var id) ? id : (ushort)0xFFFF;
 }
 
 /// <summary>Multi-threaded folder scanner.</summary>
@@ -518,7 +554,14 @@ public sealed class Scanner
     public static Node FindPath(Node root, string path)
     {
         string rp = root.FullPath;
-        if (!path.StartsWith(rp, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!path.StartsWith(rp, StringComparison.OrdinalIgnoreCase))
+        {
+#if MAC
+            path = NameForm.Nfc(path); rp = NameForm.Nfc(rp);   // the same folder with its accents written differently
+            if (!path.StartsWith(rp, StringComparison.OrdinalIgnoreCase))
+#endif
+            return null;
+        }
         var rest = path.Substring(rp.Length).Trim(Path.DirectorySeparatorChar);
         if (rest.Length == 0) return root;
         var n = root;
@@ -527,12 +570,15 @@ public sealed class Scanner
             if (n.Children == null) return null;
             Node next = null;
 #if MAC
-            // some Mac disks keep "Report" and "report" apart: the exact name wins, upper/lower case is only ignored if there is none
-            foreach (var c in n.Children)
-            {
-                if (string.Equals(c.Name, part, StringComparison.Ordinal)) { next = c; break; }
-                if (next == null && string.Equals(c.Name, part, StringComparison.OrdinalIgnoreCase)) next = c;
-            }
+            // some Mac disks keep "Report" and "report" apart: the exact name wins, then the same name with its accents written
+            // differently, and upper/lower case is only ignored if there is none
+            foreach (var c in n.Children) if (string.Equals(c.Name, part, StringComparison.Ordinal)) { next = c; break; }
+            if (next == null)
+                foreach (var c in n.Children)
+                {
+                    if (NameForm.Exact.Equals(c.Name, part)) { next = c; break; }
+                    if (next == null && NameForm.IgnoreCase.Equals(c.Name, part)) next = c;
+                }
 #else
             foreach (var c in n.Children) if (string.Equals(c.Name, part, StringComparison.OrdinalIgnoreCase)) { next = c; break; }
 #endif

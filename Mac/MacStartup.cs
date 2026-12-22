@@ -6,7 +6,7 @@ namespace Tidy.Care;
 
 public sealed class LaunchItem
 {
-    public string Path, Label, Program; public bool Mine, On, Missing;
+    public string Path, Label, Program; public string[] Args = Array.Empty<string>(); public bool Mine, On, Missing;
     /// <summary>launchd didn't say whether it is switched off; On is then only what its file says.</summary>
     public bool Unknown;
 }
@@ -36,9 +36,10 @@ public static class MacStartupEngine
                     using var d = JsonDocument.Parse(json); var r = d.RootElement;
                     var label = r.TryGetProperty("Label", out var lb) ? lb.GetString() : System.IO.Path.GetFileNameWithoutExtension(f);
                     var prog = r.TryGetProperty("Program", out var pr) ? pr.GetString() : r.TryGetProperty("ProgramArguments", out var pa) && pa.GetArrayLength() > 0 ? pa[0].GetString() : "";
+                    var args = r.TryGetProperty("ProgramArguments", out var all) && all.ValueKind == JsonValueKind.Array ? all.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray() : Array.Empty<string>();
                     var known = dir == "/Library/LaunchDaemons" ? system : user;
                     bool off = known != null && known.TryGetValue(label, out var o) ? o : r.TryGetProperty("Disabled", out var ds) && ds.ValueKind == JsonValueKind.True;
-                    l.Add(new LaunchItem { Path = f, Label = label, Program = prog, Mine = dir == Mine, On = !off, Unknown = known == null, Missing = prog.StartsWith('/') && !File.Exists(prog) });
+                    l.Add(new LaunchItem { Path = f, Label = label, Program = prog, Args = args, Mine = dir == Mine, On = !off, Unknown = known == null, Missing = prog.StartsWith('/') && !File.Exists(prog) });
                 }
                 catch { }
             }
@@ -72,6 +73,14 @@ public static class MacStartupEngine
         if (on) await Files.Tool("/bin/launchctl", 10_000, "bootstrap", dom, path); else await Files.Tool("/bin/launchctl", 10_000, "bootout", dom + "/" + label);
         return true;
     }
+
+    /// <summary>The user's own items that start something from inside this app, or start the app itself.</summary>
+    public static async Task<List<LaunchItem>> PointingInto(string app) => (await List()).Where(i => i.Mine && i.Label != AppPaths.Id && PointsInto(i, app)).ToList();
+
+    internal static bool PointsInto(LaunchItem i, string app) => i.Args.Append(i.Program).Any(x => x != null && x.StartsWith('/') && MacAppsEngine.Inside(x.TrimEnd('/') + "/", app));
+
+    /// <summary>Its file went to the Trash: launchd forgets it now too, not only after the next login.</summary>
+    public static Task Unload(LaunchItem i) => Files.Tool("/bin/launchctl", 10_000, "bootout", LoginItem.Domain + "/" + i.Label);
 
     public static async Task<bool> Set(LaunchItem i, bool on)
     {
@@ -138,6 +147,53 @@ public static class MacAppsEngine
         }
         catch { return false; }
     }
+
+    /// <summary>
+    /// JetBrains apps keep their settings in a folder per product and version ("Rider2025.3"); the app names it itself. Null for other
+    /// apps, and if the name doesn't look exactly like that. Read it before the app is removed.
+    /// </summary>
+    public static string JetBrainsFolder(string app)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(app, "Contents", "Resources", "product-info.json"))); var r = d.RootElement;
+            if (!r.TryGetProperty("productVendor", out var v) || v.GetString() != "JetBrains" || !r.TryGetProperty("dataDirectoryName", out var n)) return null;
+            return n.GetString() is { } s && System.Text.RegularExpressions.Regex.IsMatch(s, @"\A[A-Za-z]+[0-9]{4}\.[0-9]+\z") ? s : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>The folders of exactly this product and version. None if another installed app (a preview version…) uses the same ones.</summary>
+    /// <param name="others">Tests only: the apps to compare with.</param>
+    public static List<(string path, string kind)> JetBrainsLeftovers(string home, string folder, IEnumerable<string> others = null)
+    {
+        var l = new List<(string, string)>();
+        if (folder == null || (others ?? AppEntry.List(false).Select(a => a.Path)).Any(a => folder.Equals(JetBrainsFolder(a), StringComparison.OrdinalIgnoreCase))) return l;
+        foreach (var (dir, kind) in new[] { ("Application Support", "settings"), ("Caches", "caches"), ("Logs", "logs") })
+        {
+            var p = System.IO.Path.Combine(home, "Library", dir, "JetBrains", folder);
+            if (Directory.Exists(p) && !Files.IsLink(p) && !Protected.IsSystemRoot(p)) l.Add((p, kind));
+        }
+        return l;
+    }
+
+    /// <summary>
+    /// Asks everything that runs from inside the app to quit and waits; nothing is ever forced. Returns the names of what is still open
+    /// (it may be asking to save something), none if all is closed. Helpers without windows end with their app; they can't be asked.
+    /// </summary>
+    public static Task<List<string>> Quit(string app, int seconds = 60) => Task.Run(async () =>
+    {
+        var real = MacDisks.Visible(MacNative.Target(app)); var start = DateTime.UtcNow; var asked = new HashSet<int>();
+        for (; ; await Task.Delay(300))
+        {
+            if (!await IsRunning(app)) return new();
+            var open = (MacNative.RunningProcesses() ?? new()).Where(p => Inside(MacDisks.Visible(p.path), app) || Inside(MacDisks.Visible(p.path), real)).ToList();
+            double waited = (DateTime.UtcNow - start).TotalSeconds;
+            // each one is asked once; again only while macOS says that the question wasn't delivered
+            foreach (int pid in open.Select(p => p.pid).Distinct()) if (!asked.Contains(pid) && MacNative.AskToQuit(pid, waited > seconds * 0.4) == MacNative.QuitAnswer.Sent) asked.Add(pid);
+            if (waited > seconds) return open.Select(p => System.IO.Path.GetFileName(p.path)).DefaultIfEmpty(System.IO.Path.GetFileNameWithoutExtension(app)).Distinct().ToList();
+        }
+    });
 
     // macOS may hand out the same name with composed or separate accents ("ü" or "u" + dots)
     static string Plain(string path) => path.Normalize(NormalizationForm.FormC);

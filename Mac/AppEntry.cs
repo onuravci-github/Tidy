@@ -7,6 +7,7 @@ public sealed class AppEntry
 {
     public string Name, Path, Kind;
     public bool Running;
+    public bool Typed;   // a place typed into the quick search, not an app
 
     static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     static readonly (string dir, bool system)[] Folders =

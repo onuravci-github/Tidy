@@ -33,7 +33,7 @@ public static class MacDisks
     static HashSet<string> MountSet()
     {
         long now = Environment.TickCount64, read = Interlocked.Read(ref _mountsRead);
-        if (now - read > 5000 && Interlocked.CompareExchange(ref _mountsRead, now, read) == read) _mounts = new(Mounts(), StringComparer.Ordinal);
+        if (now - read > 5000 && Interlocked.CompareExchange(ref _mountsRead, now, read) == read) _mounts = new(Mounts(), NameForm.Exact);
         return _mounts;
     }
 
@@ -42,7 +42,7 @@ public static class MacDisks
     {
         if (!OperatingSystem.IsMacOS()) return null;
         var p = Visible(MacNative.RealPath(path));
-        return Mounts().FirstOrDefault(m => m.Equals(p, StringComparison.OrdinalIgnoreCase) || m.StartsWith(p + "/", StringComparison.OrdinalIgnoreCase));
+        return Mounts().FirstOrDefault(m => NameForm.IsUnder(m, p));
     }
 
     /// <summary>The path as the user knows it: "/System/Volumes/Data/Users/x" is "/Users/x".</summary>
@@ -63,7 +63,7 @@ public static class MacDisks
         var others = new List<string>();
         try
         {
-            var connected = startupOnly ? new HashSet<string>(Mounts(), StringComparer.Ordinal) : null;
+            var connected = startupOnly ? new HashSet<string>(Mounts(), NameForm.Exact) : null;
             foreach (var path in Directory.GetDirectories("/Volumes"))   // names only, nothing is opened
             {
                 if (connected?.Contains(path) == true) continue;

@@ -47,8 +47,8 @@ public sealed class CareView : UserControl
 
     public void Show(string key)
     {
-        Current = key; foreach (var b in _nav) b.IsChecked = (string)b.Tag == key;
-        if (!_views.TryGetValue(key, out var v)) _views[key] = v = key switch { "Startup" => new StartupPage(_w), "Uninstall" => new AppsPage(_w), "Duplicates" => new DuplicatesPage(_w), "Security" => new SecurityPage(), "History" => new HistoryPage(_w), _ => new CleanerPage(_w) };
+        Current = key; foreach (var b in _nav) b.IsChecked = (string)b.Tag == (key == "Xcode" ? "Cleaner" : key);
+        if (!_views.TryGetValue(key, out var v)) _views[key] = v = key switch { "Startup" => new StartupPage(_w), "Uninstall" => new AppsPage(_w), "Duplicates" => new DuplicatesPage(_w), "Security" => new SecurityPage(), "History" => new HistoryPage(_w), "Xcode" => new XcodePage(_w), _ => new CleanerPage(_w) };
         _page.Content = v;
     }
 
@@ -65,14 +65,14 @@ public sealed class CareView : UserControl
 sealed class CleanerPage : UserControl
 {
     readonly MainWindow _w; readonly StackPanel _list = new(); readonly Button _clean, _again; readonly TextBlock _sum = Ui.Text("", 13, "TextDim");
-    readonly List<(CleanGroup g, CheckBox c)> _rows = new(); bool _busy;
+    readonly List<(CleanGroup g, CheckBox c)> _rows = new(); readonly XcodeLine _xcode; bool _busy;
 
     public CleanerPage(MainWindow w)
     {
         _w = w;
-        _again = Ui.Button("\uE72C", Loc.T("mac.clean.again"), Measure); _clean = Ui.Button("\uE74D", Loc.T("mac.clean.go"), Clean, "accent");
+        _xcode = new XcodeLine(w); _again = Ui.Button("\uE72C", Loc.T("mac.clean.again"), () => { Measure(); _xcode.Look(); }); _clean = Ui.Button("\uE74D", Loc.T("mac.clean.go"), Clean, "accent");
         var foot = Ui.Grid("*,Auto", "Auto", (_sum, 0, 0), (_clean, 1, 0)); foot.Margin = new Thickness(2, 12, 0, 0);
-        Content = Ui.Grid("*", "Auto,*,Auto", (CareView.Head(Loc.T("care.view.cleaner.title"), Loc.T("mac.clean.intro"), _again), 0, 0), (Ui.Card(new ScrollViewer { Content = _list }, new Thickness(6)), 0, 1), (foot, 0, 2));
+        Content = Ui.Grid("*", "Auto,*,Auto", (CareView.Head(Loc.T("care.view.cleaner.title"), Loc.T("mac.clean.intro"), _again), 0, 0), (Ui.Card(new ScrollViewer { Content = Ui.Col(0, _list, _xcode) }, new Thickness(6)), 0, 1), (foot, 0, 2));
         Measure();
     }
 
@@ -158,13 +158,13 @@ sealed class StartupPage : UserControl
 
 sealed class AppsPage : UserControl
 {
-    readonly MainWindow _w; readonly StackPanel _list = new(); readonly TextBox _find = new() { PlaceholderText = Loc.T("mac.apps.find"), Width = 220 };
+    readonly MainWindow _w; readonly StackPanel _list = new(); readonly TextBox _find = new() { PlaceholderText = Loc.T("mac.apps.find"), Width = 220 }; readonly Border _dock = Ui.Card(null, new Thickness(16, 10));
     List<(AppEntry a, long size)> _apps = new(); bool _removing;
     public AppsPage(MainWindow w)
     {
-        _w = w; _find.TextChanged += (_, _) => Fill();
-        Content = Ui.Grid("*", "Auto,*", (CareView.Head(Loc.T("care.view.uninstall.title"), Loc.T("mac.apps.intro"), _find), 0, 0), (Ui.Card(new ScrollViewer { Content = _list }, new Thickness(6)), 0, 1));
-        AttachedToVisualTree += (_, _) => Load();
+        _w = w; _find.TextChanged += (_, _) => Fill(); _dock.IsVisible = false; _dock.Margin = new Thickness(0, 0, 0, 12);
+        Content = Ui.Grid("*", "Auto,Auto,*", (CareView.Head(Loc.T("care.view.uninstall.title"), Loc.T("mac.apps.intro"), _find), 0, 0), (_dock, 0, 1), (Ui.Card(new ScrollViewer { Content = _list }, new Thickness(6)), 0, 2));
+        AttachedToVisualTree += (_, _) => { Load(); ShowDock(); };
     }
     async void Load()
     {
@@ -182,29 +182,67 @@ sealed class AppsPage : UserControl
     }
     async void Remove(AppEntry a, long size)
     {
-        if (await MacAppsEngine.IsRunning(a.Path)) { await _w.Tell(Loc.F("mac.apps.running.title", a.Name), Loc.T("mac.apps.running.text")); return; }
+        if (_removing) return; _removing = true;   // an app may be asking to save, Finder waiting for a password
+        try { await Removing(a); }
+        catch (Exception e) { App.LogError(e); await _w.Tell(Loc.F("mac.apps.failed", a.Name), e.Message); }
+        finally { _removing = false; }
+    }
+
+    async Task Removing(AppEntry a)
+    {
         var id = await MacAppsEngine.BundleId(a.Path);
         if (id.StartsWith("com.apple.", StringComparison.OrdinalIgnoreCase)) { await _w.Tell(a.Name, Loc.T("mac.apps.apple")); return; }
         bool link = Files.IsLink(a.Path);   // the app itself is somewhere else and stays there, and so must its settings and data
-        if (!await _w.Ask(Loc.F("mac.apps.confirm.title", a.Name), link ? Loc.F("mac.apps.link.text", MacDisks.Visible(MacNative.Target(a.Path))) : Loc.T("mac.apps.confirm.text"), Loc.T("mac.apps.remove"), true, a.Path)) return;
-        if (_removing) return; _removing = true;   // Finder may be waiting for a password
-        string why; try { why = await Files.TrashApp(a.Path); } finally { _removing = false; }
-        if (why != null) { await _w.Tell(Loc.F("mac.apps.failed", a.Name), why); return; }
-        ChangeLog.Record(new ChangeEntry { Module = MacAppsEngine.Module, Title = Loc.F(link ? "mac.apps.link.removed" : "mac.apps.removed", a.Name), Detail = Loc.T("dup.eng.undo") + "\n" + a.Path });
-        _w.NotifyChanged(new[] { a.Path });
-        if (link) { _w.SetStatus(Loc.F("mac.apps.link.removed", a.Name)); Load(); return; }
-        // another copy of the app (an older version, one in ~/Applications) uses the same settings and data, so nothing is offered then
-        var (copy, known) = await MacAppsEngine.OtherCopy(id, a.Path);
-        if (copy != null || !known) { _w.SetStatus(Loc.F("mac.apps.removed", a.Name)); Load(); await _w.Tell(Loc.F("mac.apps.removed", a.Name), copy != null ? Loc.F("mac.apps.left.shared", copy) : Loc.T("mac.apps.left.unknown")); return; }
-        // leftovers: a second, separate question with the exact list
-        var left = MacAppsEngine.Leftovers(CareView.Home, id, a.Name).Where(x => x.sure).Select(x => x.path).ToList();
-        var maybe = MacAppsEngine.Leftovers(CareView.Home, id, a.Name).Where(x => !x.sure).Select(x => x.path).ToList();
-        if (left.Count > 0 && await _w.Ask(Loc.T("mac.apps.left.title"), Loc.F("mac.apps.left.text", a.Name) + (maybe.Count > 0 ? "\n\n" + Loc.T("mac.apps.left.maybe") + "\n" + string.Join("\n", maybe) : ""), Loc.T("main.delete.ok"), true, string.Join("\n", left), Loc.T("mac.apps.left.keep")))
+        var text = link ? Loc.F("mac.apps.link.text", MacDisks.Visible(MacNative.Target(a.Path))) : Loc.T("mac.apps.confirm.text");
+        for (; ; )
         {
-            var gone = await Task.Run(() => left.Where(p => Files.Delete(p, true) == null).ToList());
-            if (gone.Count > 0) { ChangeLog.Record(new ChangeEntry { Module = MacAppsEngine.Module, Title = Loc.F("mac.apps.leftremoved", a.Name), Detail = Loc.T("dup.eng.undo") + "\n" + string.Join("\n", gone) }); _w.NotifyChanged(gone); }
+            bool open = await MacAppsEngine.IsRunning(a.Path);
+            if (!await _w.Ask(Loc.F(open ? "mac.apps.running.title" : "mac.apps.confirm.title", a.Name), open ? Loc.T("mac.apps.running.text") + "\n\n" + text : text, Loc.T(open ? "mac.apps.quit" : "mac.apps.remove"), true, a.Path)) return;
+            if (!open && await MacAppsEngine.IsRunning(a.Path)) continue;   // opened while the question was there: ask again
+            if (!open) break;
+            _w.SetStatus(Loc.F("mac.apps.quit.wait", a.Name));
+            var still = await MacAppsEngine.Quit(a.Path); _w.SetStatus("");
+            if (still.Count == 0) break;
+            await _w.Tell(Loc.F("mac.apps.quit.open.title", a.Name), Loc.T("mac.apps.quit.open.text") + "\n" + string.Join(", ", still.Take(6))); return;
         }
-        _w.SetStatus(Loc.F("mac.apps.removed", a.Name)); Load();
+        var version = link ? null : MacAppsEngine.JetBrainsFolder(a.Path);
+        if (await Files.TrashApp(a.Path) is string why) { await _w.Tell(Loc.F("mac.apps.failed", a.Name), why); return; }
+        var dock = await MacDock.Remove(a.Path, id); var hand = dock == DockResult.ByHand ? "\n\n" + Loc.T("mac.apps.dock.hand") : "";
+        var removed = Loc.F(link ? "mac.apps.link.removed" : "mac.apps.removed", a.Name);
+        ChangeLog.Record(new ChangeEntry { Module = MacAppsEngine.Module, Title = removed, Detail = Loc.T("dup.eng.undo") + "\n" + a.Path + (dock == DockResult.Removed ? "\n" + Loc.T("mac.apps.dock.done") : "") });
+        _w.NotifyChanged(new[] { a.Path }); _w.SetStatus(removed); Load();
+        if (link) { if (hand != "") await _w.Tell(removed, hand.Trim()); return; }
+        // another copy of the app (an older version, one in ~/Applications) uses the same settings and data, so those aren't offered then
+        var (copy, known) = await MacAppsEngine.OtherCopy(id, a.Path); bool shared = copy != null || !known;
+        var kept = copy != null ? Loc.F("mac.apps.left.shared", copy) : !known ? Loc.T("mac.apps.left.unknown") : "";
+        // leftovers: a second, separate question with the exact list
+        var agents = await MacStartupEngine.PointingInto(a.Path); var found = shared ? new() : MacAppsEngine.Leftovers(CareView.Home, id, a.Name); var maybe = found.Where(x => !x.sure).Select(x => x.path).ToList();
+        var items = agents.Select(i => new PickItem(i.Path, i.Program?.StartsWith('/') == true && MacAppsEngine.Inside(i.Program, a.Path))).Select(i => i with { Note = Loc.T(i.On ? "mac.apps.left.agent" : "mac.apps.left.agent.own") }).ToList();
+        items.AddRange(found.Where(x => x.sure && !agents.Any(i => i.Path == x.path)).Select(x => new PickItem(x.path, true)));
+        if (!shared) items.AddRange((await Task.Run(() => MacAppsEngine.JetBrainsLeftovers(CareView.Home, version))).Select(x => new PickItem(x.path, false, Loc.T("mac.apps.left." + x.kind))));
+        if (items.Count == 0) { if (kept + hand != "") await _w.Tell(removed, (kept + hand).Trim()); return; }
+        var pick = await _w.AskPick(Loc.T("mac.apps.left.title"), (shared ? kept : Loc.F("mac.apps.left.text", a.Name)) + "\n\n" + Loc.T("mac.apps.left.pick") + (maybe.Count > 0 ? "\n\n" + Loc.T("mac.apps.left.maybe") + "\n" + string.Join("\n", maybe) : "") + hand, Loc.T("main.delete.ok"), Loc.T("mac.apps.left.keep"), items);
+        if (pick.Count == 0) return;
+        var gone = await Task.Run(() => pick.Where(p => Files.Delete(p, true) == null).ToList());
+        foreach (var i in agents.Where(i => gone.Contains(i.Path))) await MacStartupEngine.Unload(i);
+        if (gone.Count > 0) { ChangeLog.Record(new ChangeEntry { Module = MacAppsEngine.Module, Title = Loc.F("mac.apps.leftremoved", a.Name), Detail = Loc.T("dup.eng.undo") + "\n" + string.Join("\n", gone) }); _w.NotifyChanged(gone); }
+    }
+
+    /// <summary>Icons of apps that were removed earlier, in one line above the list.</summary>
+    async void ShowDock()
+    {
+        List<DockIcon> gone; try { gone = await MacDock.Gone(); } catch (Exception e) { App.LogError(e); return; }
+        if (!(_dock.IsVisible = gone.Count > 0)) return;
+        var names = string.Join(", ", gone.Select(i => i.Name).Distinct()); Button go = null;
+        go = Ui.Button(null, Loc.T("mac.apps.dock.go"), async () =>
+        {
+            go.IsEnabled = false; var r = await MacDock.RemoveGone(gone);
+            if (r == DockResult.Removed) { ChangeLog.Record(new ChangeEntry { Module = MacAppsEngine.Module, Title = Loc.F("mac.apps.dock.cleaned", names), Detail = string.Join("\n", gone.Select(i => i.Path)) }); _w.SetStatus(Loc.F("mac.apps.dock.cleaned", names)); }
+            else if (r == DockResult.ByHand) await _w.Tell(Loc.T("mac.apps.dock.go"), Loc.T("mac.apps.dock.failed"));
+            go.IsEnabled = true; ShowDock();
+        }, tip: Loc.T("mac.apps.dock.go.tip"));
+        var text = Ui.Text(Loc.F("mac.apps.dock.gone", names), 13, wrap: true); text.Margin = new Thickness(0, 0, 16, 0);
+        _dock.Child = Ui.Grid("*,Auto", "Auto", (text, 0, 0), (go, 1, 0));
     }
 }
 

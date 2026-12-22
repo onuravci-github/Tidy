@@ -23,11 +23,11 @@ public partial class MainWindow
     Func<object> _kind, _size, _date, _sortBy;
     Node _scopeNode; TextBlock _scopeText, _resultTitle, _resultInfo;
     StackPanel _empty; readonly StackPanel _apps = Ui.Row(6), _recent = Ui.Row(6);
-    List<AppEntry> _allApps = new();
+    List<Avalonia.Controls.Primitives.ToggleButton> _kindChips;
     int _searchSeq;
     string _hitsFor; (string text, bool reveal)? _openWhenFound;   // the words the shown results belong to; Return pressed before they arrived
     // preview
-    Border _preview; Image _prevImage; GlyphIcon _prevIcon; TextBlock _prevName, _prevFolder, _prevMeta; HitRow _prevRow;
+    Border _preview; Image _prevImage, _prevApp; GlyphIcon _prevIcon; TextBlock _prevName, _prevFolder, _prevMeta; HitRow _prevRow;
 
     static Control Label(string key) { var t = Ui.Text(Loc.T(key), 12, "TextFaint", margin: new Thickness(0, 0, 10, 0)); return t; }
 
@@ -44,7 +44,7 @@ public partial class MainWindow
         var kinds = new List<Avalonia.Controls.Primitives.ToggleButton> { Ui.Chip(null, Loc.T("ui.filter.all"), Kind.All) };
         foreach (var (k, key) in new[] { (Kind.Folder, "folder"), (Kind.Document, "doc"), (Kind.Image, "image"), (Kind.Video, "video"), (Kind.Audio, "audio"), (Kind.Archive, "archive"), (Kind.Program, "program"), (Kind.Code, "code") })
             kinds.Add(Ui.Chip(Kinds.Glyph(k), Loc.T("ui.kind." + key), k));
-        _kind = Ui.OneOf(kinds, Kind.All, RunSearch);
+        _kindChips = kinds; _kind = Ui.OneOf(kinds, Kind.All, RunSearch);
         var sizes = new[] { Ui.Chip(null, Loc.T("ui.filter.all"), 0), Ui.Chip(null, "> 10 MB", 10), Ui.Chip(null, "> 100 MB", 100), Ui.Chip(null, "> 1 GB", 1024) }; _size = Ui.OneOf(sizes, 0, RunSearch);
         var dates = new[] { Ui.Chip(null, Loc.T("ui.filter.all"), 0), Ui.Chip(null, Loc.T("ui.date.today"), 1), Ui.Chip(null, Loc.T("ui.date.week"), 7), Ui.Chip(null, Loc.T("ui.date.month"), 31), Ui.Chip(null, Loc.T("ui.date.year"), 365) }; _date = Ui.OneOf(dates, 0, RunSearch);
         var sorts = new[] { Ui.Chip(null, Loc.T("ui.sort.best"), "score"), Ui.Chip(null, Loc.T("ui.sort.size"), "size"), Ui.Chip(null, Loc.T("ui.sort.date"), "date"), Ui.Chip(null, Loc.T("ui.sort.name"), "name") }; _sortBy = Ui.OneOf(sorts, "score", RunSearch);
@@ -66,13 +66,13 @@ public partial class MainWindow
         _empty = Ui.Empty("\uE721", "", ""); _empty.IsVisible = false;
 
         // preview panel
-        _prevImage = new Image { Stretch = Stretch.Uniform }; _prevIcon = Ui.Icon("", 72);
+        _prevImage = new Image { Stretch = Stretch.Uniform }; _prevIcon = Ui.Icon("", 72); _prevApp = new Image { Width = 128, Height = 128 };
         _prevName = Ui.Text("", 15, weight: FontWeight.SemiBold, wrap: true); _prevFolder = Ui.Text("", 12, "TextFaint", wrap: true); _prevMeta = Ui.Text("", 12, "TextDim", wrap: true); _prevMeta.LineHeight = 20;
-        _prevName.MaxLines = 3; _prevFolder.MaxLines = 3;
+        _prevName.MaxLines = 3; _prevFolder.MaxLines = 3; _prevName.TextTrimming = _prevFolder.TextTrimming = TextTrimming.CharacterEllipsis;
         var open = Ui.Button(null, Loc.T("ui.preview.open"), () => { if (_prevRow != null) OpenHit(_prevRow.Node, false); }, "accent", Loc.T("ui.preview.open.tip"));
         var show = Ui.Button(null, Loc.T("ui.preview.reveal"), () => { if (_prevRow != null) OpenHit(_prevRow.Node, true); }, tip: Loc.T("ui.preview.reveal.tip"));
         open.HorizontalAlignment = show.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var pic = Ui.Card(new Panel { Children = { _prevIcon, _prevImage } }, radius: 8, bg: "Bg2"); pic.Height = 260;
+        var pic = Ui.Card(new Panel { Children = { _prevIcon, _prevImage, _prevApp } }, radius: 8, bg: "Bg2"); pic.Height = 260;
         _preview = Ui.Card(Ui.Grid("*", "Auto,*,Auto", (pic, 0, 0), (Ui.Col(6, _prevName, _prevFolder, new Border { Height = 1, Background = Ui.Res("Line"), Margin = new Thickness(0, 6) }, _prevMeta), 0, 1), (Ui.Grid("*,8,*", "Auto", (open, 0, 0), (show, 2, 0)), 0, 2)), new Thickness(16));
         ((Control)((Grid)_preview.Child).Children[1]).Margin = new Thickness(0, 16, 0, 0);
         _preview.Width = 340; _preview.Margin = new Thickness(12, 0, 0, 0); _preview.IsVisible = false;
@@ -81,15 +81,25 @@ public partial class MainWindow
         Grid.SetColumnSpan(filters, 2); Grid.SetColumnSpan(head, 2);
         page.Margin = new Thickness(16, 8, 16, 12); page.IsVisible = false;
         page.SizeChanged += (_, _) => UpdatePreview();
-        Task.Run(() => AppEntry.List(true)).ContinueWith(t => { if (t.IsCompletedSuccessfully) Dispatcher.UIThread.Post(() => _allApps = t.Result); });
+        ReadApps(); FitScreen();
         return page;
+    }
+
+    /// <summary>The usual width is larger than the screen of a small MacBook; the preview on the right would be outside.</summary>
+    void FitScreen()
+    {
+        if (Screens.Primary?.WorkingArea is not { Width: > 0, Height: > 0 } r) return;
+        Width = Math.Max(MinWidth, Math.Min(Width, r.Width / DesktopScaling)); Height = Math.Max(MinHeight, Math.Min(Height, r.Height / DesktopScaling));
     }
 
     static Control HitRowView()
     {
         var glyph = Bind(Bind(Bind(Ui.Icon("", 18), GlyphIcon.GlyphProperty, "Icon"), GlyphIcon.BrushProperty, "IconBrush"), IsVisibleProperty, "GlyphVisibility");
-        var thumb = Bind(new Image { Stretch = Stretch.UniformToFill }, Image.SourceProperty, "Thumb");
-        var box = Bind(new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Child = new Panel { Children = { glyph, thumb } } }, Border.BackgroundProperty, "IconBg");
+        var thumb = Bind(new Image { Stretch = Stretch.UniformToFill }, Image.SourceProperty, "Thumb"); var app = Bind(new Image(), Image.SourceProperty, "AppIcon");
+        // a picture with clear parts must not show the drawn icon behind it, and a Finder icon needs no coloured box
+        thumb.PropertyChanged += (_, e) => { if (e.Property == Image.SourceProperty) glyph.Opacity = thumb.Source == null ? 1 : 0; };
+        var back = Bind(new Border(), Border.BackgroundProperty, "IconBg"); app.PropertyChanged += (_, e) => { if (e.Property == Image.SourceProperty) back.IsVisible = app.Source == null; };
+        var box = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Child = new Panel { Children = { back, glyph, thumb, app } } };
         box.DataContextChanged += (_, _) => { if (box.DataContext is HitRow r) Thumbs.Ask(r); };
         var name = new TextBlock { FontSize = 13.5, LineHeight = 19, TextTrimming = TextTrimming.CharacterEllipsis };
         name.Inlines = new InlineCollection { Bind(new Run(), Run.TextProperty, "Pre"), Bind(new Run { Foreground = new SolidColorBrush(Color.Parse("#B8AEFF")), FontWeight = FontWeight.SemiBold, Background = Ui.Res("AccentSoft") }, Run.TextProperty, "Mid"), Bind(new Run(), Run.TextProperty, "Post") };
@@ -106,10 +116,7 @@ public partial class MainWindow
         RunSearch();
     }
 
-    /// <summary>From the quick search window: the same words in the big one.</summary>
-    public void SearchFor(string text) { BringToFront(); SearchBox.Text = text; ShowSearch(true); }
     public (SearchIndex index, bool ready) Index => (_index, _indexReady);
-    public List<AppEntry> Apps => _allApps;
 
     void SearchBox_KeyDown(object s, KeyEventArgs e)
     {
@@ -173,7 +180,7 @@ public partial class MainWindow
             foreach (var r in _settings.Recent.Take(5)) { var b = Ui.Button(null, r, () => { SearchBox.Text = r; SearchBox.Focus(); }); b.Height = 26; b.FontSize = 12; _recent.Children.Add(b); }
         }
         if (!blank && !q.HasFilter)
-            foreach (var a in MatchApps(text, 4)) { var b = Ui.Button("\uE71D", a.Name, () => Files.Open(a.Path)); b.Height = 26; b.FontSize = 12; _apps.Children.Add(b); }
+            foreach (var (a, _, _, _) in FindApps(text, 4)) _apps.Children.Add(AppButton(a, text));
 
         if (!_indexReady) { HitList.ItemsSource = null; _hitsFor = null; _openWhenFound = null; _resultTitle.Text = Loc.T(blank ? "main.search.recentchanged" : "main.search.results"); _resultInfo.Text = ""; ShowEmpty("main.search.notready.title", "main.search.notready.text"); return; }
         int seq = ++_searchSeq; var idx = _index; var sw = Stopwatch.StartNew();
@@ -205,82 +212,40 @@ public partial class MainWindow
         UpdatePreview();
     }
 
-    /// <summary>Apps whose name has every typed word.</summary>
-    public IEnumerable<AppEntry> MatchApps(string text, int max)
+    Button AppButton(AppEntry a, string text)
     {
-        var words = Fold.Str(text.Trim()).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length == 0) return Array.Empty<AppEntry>();
-        return _allApps.Select(a => (a, n: Fold.Str(a.Name))).Where(x => words.All(w => (" " + x.n).Contains(" " + w))).OrderBy(x => x.n.StartsWith(words[0]) ? 0 : 1).ThenBy(x => x.n.Length).Take(max).Select(x => x.a);
+        var icon = new Image { Width = 18, Height = 18, IsVisible = false }; var glyph = Ui.Icon("\uE71D", 14);
+        var words = new TextBlock { Text = a.Name + (a.Running ? " · " + Loc.T("quick.app.running") : ""), VerticalAlignment = VerticalAlignment.Center, LineHeight = 18 };
+        var b = new Button { Height = 26, FontSize = 12, Padding = new Thickness(8, 0), Content = Ui.Row(7, new Panel { Children = { glyph, icon } }, words) }; Ui.Tip(b, a.Path);
+        Thumbs.Icon(a.Path, p => { if (p == null) return; icon.Source = p.Image; icon.IsVisible = true; glyph.IsVisible = false; });
+        b.Click += (_, _) => { Files.Open(a.Path); RememberOpened(a.Path, text); };
+        return b;
     }
 
     void ShowEmpty(string title, string text) { _empty.IsVisible = true; ((TextBlock)_empty.Children[1]).Text = Loc.T(title); ((TextBlock)_empty.Children[2]).Text = Loc.T(text); }
 
     void OpenHit(Node n, bool reveal) { Remember(n); if (reveal) Files.Reveal(n.FullPath); else Files.Open(n.FullPath); }
 
-    public void Remember(Node n)
-    {
-        if (!string.IsNullOrWhiteSpace(SearchBox.Text)) _settings.AddRecent(SearchBox.Text);
-        _settings.AddFavored(n.FullPath); _index.Favored.Add(n.FullPath); _settings.Save();
-    }
+    public void Remember(Node n) => RememberOpened(n.FullPath, SearchBox.Text ?? "");
 
     async void UpdatePreview()
     {
         var h = HitList.SelectedItem as HitRow;
-        _preview.IsVisible = h != null && SearchView.Bounds.Width >= 1080;
+        // it also fits beside the list in the smallest window (1000 wide); there it is a little narrower
+        double room = SearchView.Bounds.Width;
+        _preview.IsVisible = h != null && room >= 940;
+        _preview.Width = Math.Clamp(Math.Round(room * 0.28 / 8) * 8, 280, 420);
         if (h == null || !_preview.IsVisible) { _prevRow = null; return; }
         if (h == _prevRow) return;
         _prevRow = h; var n = h.Node;
         _prevName.Text = n.Name; _prevFolder.Text = n.Parent?.FullPath ?? "";
         string kind = n.IsDir ? Loc.T("preview.folder") : ExtTable.Name(n.Ext) is { Length: > 0 } ext ? Loc.F("preview.extfile", ext.ToUpperInvariant()) : Loc.T("preview.file");
         _prevMeta.Text = n.IsDir ? Loc.P("preview.meta.dir", n.Files, kind, Fmt.Size(n.Size), Fmt.Count(n.Files), Fmt.Date(n.LastWrite)) : Loc.F("preview.meta.file", kind, Fmt.Size(n.Size), Fmt.Date(n.LastWrite));
-        _prevIcon.Glyph = h.Icon; _prevIcon.Brush = h.IconBrush; _prevIcon.IsVisible = true; _prevImage.Source = h.Thumb;
-        if (n.IsDir) return;
+        _prevIcon.Glyph = h.Icon; _prevIcon.Brush = h.IconBrush;
+        ShowPicture(h.Thumb as Bitmap, h.AppIcon as Bitmap);   // what the row already has, until the large one is there
         var pic = await Thumbs.Large(n);
-        if (_prevRow != h || pic == null) return;
-        _prevImage.Source = pic; _prevIcon.IsVisible = false;
-    }
-}
-
-/// <summary>Small and large pictures of files. Images are read directly, everything else is drawn by macOS (Quick Look).</summary>
-public static class Thumbs
-{
-    static readonly SemaphoreSlim Gate = new(3);
-    static bool Direct(string ext) => ext is "jpg" or "jpeg" or "png" or "gif" or "bmp" or "webp";
-    static bool Worth(Node n) => !n.IsDir && n.Size > 0 && Kinds.Of(n) is Kind.Image or Kind.Video or Kind.Document;
-
-    public static async void Ask(HitRow r)
-    {
-        if (r.ThumbAsked || r.Node == null || !Worth(r.Node)) return;
-        r.ThumbAsked = true;
-        var ext = ExtTable.Name(r.Node.Ext); var path = r.Node.FullPath;
-        if (!Direct(ext) || r.Node.Size > 40 << 20 || MacNative.IsCloudOnly(path)) return;   // rows: only what is quick to read
-        r.Thumb = await Load(path, 80);
+        if (_prevRow == h && pic != null) ShowPicture(pic.IsIcon ? null : pic.Image, pic.IsIcon ? pic.Image : null);
     }
 
-    static async Task<Bitmap> Load(string path, int width)
-    {
-        await Gate.WaitAsync();
-        try { return await Task.Run(() => { using var f = File.OpenRead(path); return Bitmap.DecodeToWidth(f, width); }); }
-        catch { return null; }
-        finally { Gate.Release(); }
-    }
-
-    public static async Task<Bitmap> Large(Node n)
-    {
-        if (!Worth(n)) return null;
-        var path = n.FullPath;
-        if (MacNative.IsCloudOnly(path)) return null;
-        if (Direct(ExtTable.Name(n.Ext)) && n.Size < 80 << 20) return await Load(path, 620);
-        if (!OperatingSystem.IsMacOS()) return null;
-        var dir = Path.Combine(AppPaths.Cache, "preview", Guid.NewGuid().ToString("N"));
-        try
-        {
-            Directory.CreateDirectory(dir);
-            await Files.Tool("/usr/bin/qlmanage", 8000, "-t", "-s", "620", "-o", dir, path);
-            var png = Directory.GetFiles(dir, "*.png").FirstOrDefault();
-            return png == null ? null : await Load(png, 620);
-        }
-        catch { return null; }
-        finally { try { Directory.Delete(dir, true); } catch { } }
-    }
+    void ShowPicture(Bitmap picture, Bitmap icon) { _prevImage.Source = picture; _prevApp.Source = picture == null ? icon : null; _prevIcon.IsVisible = picture == null && icon == null; }
 }

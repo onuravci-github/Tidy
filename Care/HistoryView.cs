@@ -67,7 +67,7 @@ public sealed class HistoryView : UserControl
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var when = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            when.Children.Add(new TextBlock { Text = e.Time.ToString("dd.MM.yyyy HH:mm", Fmt.Culture), Foreground = B("TextDim"), FontSize = 12 });
+            when.Children.Add(new TextBlock { Text = e.Time.ToString(Loc.T("fmt.datetime"), Fmt.Culture), Foreground = B("TextDim"), FontSize = 12 });
             when.Children.Add(new TextBlock { Text = ModuleName(e.Module), Foreground = B("TextFaint"), FontSize = 11.5 });
             g.Children.Add(when);
             var what = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };

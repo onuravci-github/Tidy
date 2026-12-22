@@ -20,6 +20,7 @@ public sealed class TreemapView : Control
     public ushort HighlightExt = 0xFFFF;
     public bool Cushion;
     public event Action<Node> NodeClicked, NodeDoubleClicked, NodeRightClicked, HoverChanged;
+    public event Action RootChanged;
 
     public TreemapView()
     {
@@ -28,7 +29,7 @@ public sealed class TreemapView : Control
         SizeChanged += (_, _) => { _debounce.Stop(); _debounce.Start(); };
     }
 
-    public Node Root { get => _root; set { _root = value; _hover = null; Rerender(); } }
+    public Node Root { get => _root; set { _root = value; _hover = null; Rerender(); RootChanged?.Invoke(); } }
     public Node Selected { get => _selected; set { _selected = value; InvalidateVisual(); } }
     public bool Enabled { get => _enabled; set { _enabled = value; if (value) Rerender(); else { _seq++; _bmp = null; InvalidateVisual(); } } }
     public void Rerender() { _debounce.Stop(); StartRender(); }
@@ -38,6 +39,7 @@ public sealed class TreemapView : Control
     async void StartRender()
     {
         if (!_enabled) return;
+        if (_root is not { Size: > 0 }) { _seq++; _bmp = null; InvalidateVisual(); return; }   // nothing to draw: the plain card, not a black picture
         double sc = Scale;
         int w = (int)Math.Round(Bounds.Width * sc), h = (int)Math.Round(Bounds.Height * sc);
         if (w < 4 || h < 4) return;
@@ -48,7 +50,7 @@ public sealed class TreemapView : Control
             px = await Task.Run(() =>
             {
                 var a = new int[w * h];
-                if (root != null && root.Size > 0) new TreemapCore.Painter(a, w, h, Palette.Of, hl, cushion).Paint(root);
+                new TreemapCore.Painter(a, w, h, Palette.Of, hl, cushion).Paint(root);
                 for (int i = 0; i < a.Length; i++) a[i] |= unchecked((int)0xFF000000);
                 return a;
             });

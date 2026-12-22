@@ -38,9 +38,9 @@ public sealed class CareView : UserControl
         var nav = new StackPanel { Margin = new Thickness(6) };
         foreach (var (key, name, glyph) in new[] { ("Cleaner", "cleaner", "\uE74D"), ("Startup", "startup", "\uE7E8"), ("Uninstall", "uninstall", "\uE71D"), ("Duplicates", "duplicates", "\uE8C8"), ("Security", "security", "\uEA18"), ("History", "history", "\uE81C") })
         {
-            var icon = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(8), Background = Ui.Res("AccentSoft"), Child = Ui.Icon(glyph, 17, "AccentHover") };
+            var icon = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(8), Classes = { "mark" }, Child = Ui.Icon(glyph, 17, "AccentHover") };
             var text = Ui.Col(1, Ui.Text(Loc.T($"care.view.{name}.title"), 13.5, weight: FontWeight.SemiBold), Ui.Text(Loc.T($"care.view.{name}.sub"), 12, "TextFaint")); text.VerticalAlignment = VerticalAlignment.Center;
-            var b = new ToggleButton { Tag = key, Classes = { "tab" }, Height = 52, Padding = new Thickness(10, 0), HorizontalContentAlignment = HorizontalAlignment.Left, Content = Ui.Row(10, icon, text) };
+            var b = new ToggleButton { Tag = key, Classes = { "tab", "side" }, Height = 52, Padding = new Thickness(10, 0), HorizontalContentAlignment = HorizontalAlignment.Left, Content = Ui.Row(10, icon, text) };
             b.Click += (_, _) => Show(key); _nav.Add(b); nav.Children.Add(b);
         }
         var g = Ui.Grid("284,12,*", "*", (Ui.Card(nav), 0, 0), (_page, 2, 0)); g.Margin = new Thickness(16, 8, 16, 12); Content = g;
@@ -48,7 +48,7 @@ public sealed class CareView : UserControl
 
     public void Show(string key)
     {
-        Current = key; foreach (var b in _nav) b.IsChecked = (string)b.Tag == (key == "Xcode" ? "Cleaner" : key);
+        Current = key; _w.HomeKey(key != "Xcode"); foreach (var b in _nav) b.IsChecked = (string)b.Tag == (key == "Xcode" ? "Cleaner" : key);
         if (!_views.TryGetValue(key, out var v)) _views[key] = v = key switch { "Startup" => new StartupPage(_w), "Uninstall" => new AppsPage(_w), "Duplicates" => new DuplicatesPage(_w), "Security" => new SecurityPage(), "History" => new HistoryPage(_w), "Xcode" => new XcodePage(_w), _ => new CleanerPage(_w) };
         _page.Content = v;
     }
@@ -185,20 +185,28 @@ sealed class AppsPage : UserControl
         {
             var icon = new Image { Width = 32, Height = 32 }; RenderOptions.SetBitmapInterpolationMode(icon, BitmapInterpolationMode.HighQuality);
             var glyph = Ui.Icon("\uE71D", 20, "AccentHover"); icons.Add((a, icon, glyph));
-            var row = Ui.Grid("44,*,100,Auto", "Auto", (new Panel { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Left, Children = { glyph, icon } }, 0, 0), (Ui.Col(1, Ui.Text(a.Name, 13.5, weight: FontWeight.SemiBold), Ui.Text(a.Path, 12, "TextFaint")), 1, 0), (Ui.Text(size > 0 ? Fmt.Size(size) : "", 13), 2, 0), (Ui.Button("\uE74D", Loc.T("mac.apps.remove"), () => Remove(a, size)), 3, 0)); row.Margin = new Thickness(12, 7); _list.Children.Add(row); _list.Children.Add(CareView.Line());
+            var row = Ui.Grid("44,*,100,Auto", "Auto", (new Panel { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Left, Children = { glyph, icon } }, 0, 0), (Ui.Col(1, Ui.Text(a.Name, 13.5, weight: FontWeight.SemiBold), Ui.PathText(a.Path)), 1, 0), (Ui.Text(size > 0 ? Fmt.Size(size) : "", 13), 2, 0), (Ui.Button("\uE74D", Loc.T("mac.apps.remove"), () => Remove(a, size)), 3, 0)); row.Margin = new Thickness(12, 7); _list.Children.Add(row); _list.Children.Add(CareView.Line());
         }
         if (_list.Children.Count == 0) { var e = Ui.Empty("\uE71D", Loc.T("mac.apps.none"), ""); e.Margin = new Thickness(0, 80); _list.Children.Add(e); }
         Icons(icons);
     }
-    /// <summary>The apps' own icons, the top of the list first. Not all at once: the queue behind them is short.</summary>
-    async void Icons(List<(AppEntry a, Image image, GlyphIcon glyph)> rows)
+    /// <summary>
+    /// The apps' own icons, the top of the list first. The next one is asked for when one has been answered: the queue behind them
+    /// is short and shared with the search, and what doesn't fit is thrown out of it.
+    /// </summary>
+    void Icons(List<(AppEntry a, Image image, GlyphIcon glyph)> rows)
     {
-        int fill = ++_fill;
-        foreach (var part in rows.Chunk(100))
+        int fill = ++_fill; var left = new Queue<(AppEntry a, Image image, GlyphIcon glyph)>(rows);
+        async void Some()
         {
-            foreach (var (a, image, glyph) in part.Reverse()) Thumbs.Icon(a.Path, p => { if (p == null) return; image.Source = p.Image; glyph.IsVisible = false; });   // what is asked last comes first
-            await Task.Delay(1500); if (fill != _fill) return;
+            while (fill == _fill && left.TryDequeue(out var r))
+            {
+                var (icon, dropped) = await Thumbs.IconOf(r.a.Path);
+                while (dropped && fill == _fill) { await Task.Delay(300); (icon, dropped) = await Thumbs.IconOf(r.a.Path); }   // pushed out by newer pictures: once more
+                if (icon != null) { r.image.Source = icon.Image; r.glyph.IsVisible = false; }
+            }
         }
+        for (int i = 0; i < Thumbs.AtOnce; i++) Some();
     }
     async void Remove(AppEntry a, long size)
     {
@@ -323,7 +331,7 @@ sealed class HistoryPage : UserControl
             string mod = e.Module switch { "Duplicates" => Loc.T("dup.eng.module"), "Cleanup" or "Startup" or "Programs" => Loc.T("care.history.module." + e.Module.ToLowerInvariant()), _ => e.Module };
             var what = Ui.Col(2, Ui.Text(e.Undone ? Loc.F("care.history.undone", e.Title) : e.Title, 13, e.Undone ? "TextFaint" : "Text", wrap: true));
             if (!string.IsNullOrEmpty(e.Detail)) { var d = Ui.Text(e.Detail, 12, "TextFaint", wrap: true); d.MaxLines = 3; what.Children.Add(d); }
-            var row = Ui.Grid("130,*,Auto", "Auto", (Ui.Col(2, Ui.Text(e.Time.ToString("dd.MM.yyyy HH:mm", Fmt.Culture), 12, "TextDim"), Ui.Text(mod, 12, "TextFaint")), 0, 0), (what, 1, 0));
+            var row = Ui.Grid("130,*,Auto", "Auto", (Ui.Col(2, Ui.Text(e.Time.ToString(Loc.T("fmt.datetime"), Fmt.Culture), 12, "TextDim"), Ui.Text(mod, 12, "TextFaint")), 0, 0), (what, 1, 0));
             if (ChangeLog.CanUndo(e)) { var b = Ui.Button(null, Loc.T("care.history.undo"), async () => { var (ok, msg) = await Task.Run(() => ChangeLog.Undo(e)); _w.SetStatus(ok ? Loc.F("care.history.status.undone", e.Title) : Loc.F("care.history.status.failed", msg)); }); Grid.SetColumn(b, 2); row.Children.Add(b); }
             row.Margin = new Thickness(12, 8); _list.Children.Add(row); _list.Children.Add(CareView.Line());
         }
@@ -400,7 +408,7 @@ sealed class DuplicatesPage : UserControl
         void Paint() { tag.Text = Loc.T(f.Checked ? "dup.file.tag.delete" : "dup.file.tag.keep"); tag.Foreground = Ui.Res(f.Checked ? "Danger" : "Music"); } Paint(); bool busy = false;
         c.IsCheckedChanged += (_, _) => { if (busy) return; var why = DuplicatesEngine.SetChecked(f, c.IsChecked == true); if (why != null) { busy = true; c.IsChecked = false; busy = false; _w.SetStatus(why); } Paint(); Buttons(); };
         var show = Ui.Button("\uEC50", null, () => Files.Reveal(f.Path), "icon", Loc.T("dup.file.show.tip")); show.Height = show.Width = 28;
-        var r = Ui.Grid("Auto,*,Auto,Auto", "34", (c, 0, 0), (Ui.Text(f.Path, color: "TextDim"), 1, 0), (tag, 2, 0), (show, 3, 0)); r.Margin = new Thickness(34, 0, 10, 0); return r;
+        var r = Ui.Grid("Auto,*,Auto,Auto", "34", (c, 0, 0), (Ui.PathText(f.Path, 13, "TextDim"), 1, 0), (tag, 2, 0), (show, 3, 0)); r.Margin = new Thickness(34, 0, 10, 0); return r;
     }
 
     public void Suggest() { int n = DuplicatesEngine.ApplySuggestion(_shown, _opt); Rows(); _w.SetStatus(Loc.P("dup.suggest.status", n, Fmt.Count(n)) + " " + Loc.T("dup.suggest.status.review")); }

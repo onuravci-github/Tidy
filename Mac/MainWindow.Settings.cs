@@ -12,7 +12,23 @@ public partial class MainWindow
     public void ReallyClose() { _reallyExit = true; Close(); }
 
     Control _settingsLayer;
-    static Control Section(string t) => Ui.Text(Loc.Upper(t), 12, "TextFaint", FontWeight.SemiBold, new Thickness(0, 18, 0, 10));
+    static Control Section(string t) { var s = Ui.Text(Loc.Upper(t), 12, "TextFaint", FontWeight.SemiBold, new Thickness(0, 18, 0, 10)); s.Tag = "section"; return s; }
+
+    /// <summary>A card with a title that stays, a line below it, the part that scrolls and the button.</summary>
+    static Control Sheet(Control title, Control content, Button ok)
+    {
+        title.Margin = new Thickness(0, 0, 0, 12); ok.HorizontalAlignment = HorizontalAlignment.Right; ok.Margin = new Thickness(0, 18, 0, 0); content.Margin = new Thickness(0, 0, 16, 0);
+        return Ui.Grid("*", "Auto,Auto,*,Auto", (title, 0, 0), (new Border { Height = 1, Background = Ui.Res("Line") }, 0, 1), (new ScrollViewer { Content = content }, 0, 2), (ok, 0, 3));
+    }
+
+    /// <summary>Scrolls so that this heading is the first line, or, near the end of the list, the last heading that can be.</summary>
+    static void ScrollTo(Control heading)
+    {
+        if (heading?.Parent is not StackPanel { Parent: ScrollViewer v } p) return;
+        double Top(Control c) => (c.TranslatePoint(default, p)?.Y ?? 0) - 12; double end = Math.Max(0, v.Extent.Height - v.Viewport.Height), to = Top(heading);
+        if (to > end) to = p.Children.Where(c => c.Tag as string == "section").Select(Top).Where(y => y <= end).DefaultIfEmpty().Max();
+        v.Offset = new Vector(0, Math.Max(0, to));
+    }
 
     static Control Toggle(string title, string desc, bool value, Func<bool, bool> set)
     {
@@ -34,7 +50,7 @@ public partial class MainWindow
     /// <param name="atShortcut">Scrolls to the quick search shortcut.</param>
     public void ShowSettings(bool atShortcut)
     {
-        void ToShortcut() => Dispatcher.UIThread.Post(() => { if (_quickKeySection?.Parent is StackPanel { Parent: ScrollViewer v } p && _quickKeySection.TranslatePoint(default, p) is { } at) v.Offset = new Vector(0, at.Y); }, DispatcherPriority.Loaded);
+        void ToShortcut() => Dispatcher.UIThread.Post(() => ScrollTo(_quickKeySection), DispatcherPriority.Loaded);
         if (_settingsLayer != null) { if (atShortcut) ToShortcut(); return; }
         void Close_() { StopRecording(); _showQuickKey = null; _quickKeySection = null; Root.Children.Remove(_settingsLayer); _settingsLayer = null; }
         var b = new StackPanel();
@@ -79,9 +95,8 @@ public partial class MainWindow
         b.Children.Add(Ui.Text(Loc.T("settings.creaps.desc"), 12, "TextDim", margin: new Thickness(0, 0, 0, 10), wrap: true));
         b.Children.Add(Ui.Row(8, Ui.Button("\uE715", Loc.T("creaps.feedback"), SendFeedback, tip: Loc.F("creaps.feedback.tip", FeedbackAddress))));
 
-        var foot = Ui.Button(null, Loc.T("settings.ok"), Close_, "accent"); foot.MinWidth = 110; foot.HorizontalAlignment = HorizontalAlignment.Right; foot.Margin = new Thickness(0, 18, 0, 0);
-        b.Margin = new Thickness(0, 0, 16, 0);
-        _settingsLayer = Overlay(Ui.Grid("*", "Auto,*,Auto", (Ui.Text(Loc.T("settings.title"), 19, weight: FontWeight.SemiBold), 0, 0), (new ScrollViewer { Content = b, Margin = new Thickness(0, 8, 0, 0) }, 0, 1), (foot, 0, 2)), 660, Close_);
+        var foot = Ui.Button(null, Loc.T("settings.ok"), Close_, "accent"); foot.MinWidth = 110;
+        _settingsLayer = Overlay(Sheet(Ui.Text(Loc.T("settings.title"), 19, weight: FontWeight.SemiBold), b, foot), 660, Close_);
         if (atShortcut) ToShortcut();
     }
 
@@ -96,11 +111,10 @@ public partial class MainWindow
     void ShowHelp()
     {
         Control layer = null; void Close_() => Root.Children.Remove(layer);
-        var b = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-        foreach (var k in new[] { "map", "search", "care", "tray" }) { b.Children.Add(Section(Loc.T($"ui.help.{k}.title"))); b.Children.Add(Ui.Text(Loc.T($"ui.help.{k}.body"), 13, "TextDim", wrap: true)); }
-        void Table((string a, string t)[] rows, int first)
+        var b = new StackPanel();
+        void Table(params (string a, string t)[] rows)
         {
-            var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{first},*") };
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("240,*") };
             foreach (var (a, t) in rows)
             {
                 int r = g.RowDefinitions.Count; g.RowDefinitions.Add(new RowDefinition(26, GridUnitType.Pixel));
@@ -108,16 +122,18 @@ public partial class MainWindow
             }
             b.Children.Add(g);
         }
-        b.Children.Add(new Border { Height = 12 });
-        Table(Enumerable.Range(1, 7).Select(i => (Loc.T($"main.help.syntax{i}.q"), Loc.T($"main.help.syntax{i}.d"))).ToArray(), 240);
-        b.Children.Add(Section(Loc.T("ui.help.keys.title")));
-        Table(new[]
+        foreach (var k in new[] { "map", "search", "care", "tray" })
         {
+            b.Children.Add(Section(Loc.T($"ui.help.{k}.title"))); b.Children.Add(Ui.Text(Loc.T($"ui.help.{k}.body"), 13, "TextDim", wrap: true));
+            if (k != "search") continue;   // its text speaks of the examples below it
+            b.Children.Add(new Border { Height = 8 }); Table(Enumerable.Range(1, 7).Select(i => (Loc.T($"main.help.syntax{i}.q"), Loc.T($"main.help.syntax{i}.d"))).ToArray());
+        }
+        b.Children.Add(Section(Loc.T("ui.help.keys.title")));
+        Table(
             ("⌘F", Loc.T("main.help.key.find")), ("Return", Loc.T("main.help.key.open")), ("⌘Return / ⌘E", Loc.T("main.help.key.explorer")), ("Space", Loc.T("mac.menu.quicklook")), ("⌘C", Loc.T("main.help.key.copy")),
             ("⌘⌫", Loc.T("main.help.key.recycle")), ("⌥⌘⌫", Loc.T("main.help.key.deleteperm")), ("⇧⌘M", Loc.T("main.help.key.move")), ("⌘R", Loc.T("main.help.key.refresh")), ("⌘↑", Loc.T("main.help.key.up")), ("⌘←", Loc.T("mac.help.key.back")),
-            ("⌘1 / 2 / 3", Loc.T("main.help.key.tabs")), (App.QuickLabel ?? Loc.T("quick.key.off"), Loc.T("main.help.key.quick")), ("⌘,", Loc.T("settings.title")),
-        }, 160);
-        var ok = Ui.Button(null, Loc.T("ui.help.ok"), Close_, "accent"); ok.MinWidth = 120; ok.HorizontalAlignment = HorizontalAlignment.Right; ok.Margin = new Thickness(0, 18, 0, 0);
-        layer = Overlay(Ui.Grid("*", "Auto,*,Auto", (Ui.Col(4, Ui.Text(Loc.T("ui.help.title"), 18, weight: FontWeight.SemiBold), Ui.Text(Loc.T("ui.help.sub"), 13, "TextDim")), 0, 0), (new ScrollViewer { Content = b }, 0, 1), (ok, 0, 2)), 780, Close_, Close_);
+            ("⌘1 / 2 / 3", Loc.T("main.help.key.tabs")), (App.QuickLabel ?? Loc.T("quick.key.off"), Loc.T("main.help.key.quick")), ("⌘,", Loc.T("settings.title")));
+        var ok = Ui.Button(null, Loc.T("ui.help.ok"), Close_, "accent"); ok.MinWidth = 120;
+        layer = Overlay(Sheet(Ui.Col(4, Ui.Text(Loc.T("ui.help.title"), 18, weight: FontWeight.SemiBold), Ui.Text(Loc.T("ui.help.sub"), 13, "TextDim")), b, ok), 780, Close_, Close_);
     }
 }

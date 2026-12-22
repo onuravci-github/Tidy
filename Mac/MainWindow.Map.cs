@@ -22,7 +22,8 @@ public partial class MainWindow
     bool _sideBusy;
     readonly TreemapView Map = new();
     ToggleButton _mapChip; StackPanel _reading; readonly ProgressBar _readingBar = new() { Width = 160, IsIndeterminate = true, Maximum = 1, Margin = new Thickness(0, 8, 0, 0) };
-    Grid _mapGrid; Control _mapPanel; GridSplitter _mapSplitter;
+    Grid _mapGrid; Control _mapPanel; GridSplitter _mapSplitter; (GridLength list, GridLength map) _mapRows;
+    Button _refresh, _up; Button[] _forRows, _forItems;   // what needs a chosen row · one that can be moved or deleted
     string _sort = "size";
     readonly List<(TextBlock t, string key)> _headers = new();
 
@@ -38,13 +39,20 @@ public partial class MainWindow
         return t;
     }
 
+    /// <summary>The folder of a result, see Ui.PathText.</summary>
+    static TextBlock FolderText()
+    {
+        var t = Ui.PathText(null); t.Bind(TextBlock.TextProperty, new ReflectionBinding("Folder") { Converter = ShortPath.I });
+        return Bind(t, ToolTip.TipProperty, "Folder");
+    }
+
     Control BuildMap()
     {
         // toolbar
         var show = _mapChip = Ui.Chip("\uE80A", Loc.T("ui.map.showmap")); show.IsChecked = _settings.ShowMap; Ui.Tip(show, Loc.T("ui.map.showmap.tip"));
         show.Click += (_, _) => ShowMap(show.IsChecked == true);
         Button B(string glyph, string key, Action act, string color = null) => Ui.Button(glyph, Loc.T(key), act, "ghost", Loc.T(key + ".tip"), color);
-        ScanTitle.MaxWidth = 280; ScanSummary.Margin = new Thickness(12, 0, 16, 0);
+        ScanTitle.MaxWidth = 280; MapInfo.TextTrimming = TextTrimming.PathSegmentEllipsis; ScanSummary.Margin = new Thickness(12, 0, 16, 0);
         var back = Ui.Button("\uE76B", Loc.T("ui.map.drives"), ShowHome, "nav", Loc.T("ui.map.drives.tip")); back.Margin = new Thickness(0, 0, 14, 0);
         var shorter = new[]
         {
@@ -52,13 +60,12 @@ public partial class MainWindow
             B("\uEC50", "ui.map.explorer", () => { if (Selected(TreeList).FirstOrDefault() is Node n) Files.Reveal(n.FullPath); }),
             B("\uE8DE", "ui.map.move", () => MoveNodes(Selected(TreeList))),
         };
+        var delete = B("\uE74D", "ui.map.delete", () => DeleteNodes(Selected(TreeList), false), "Danger"); _refresh = B("\uE72C", "ui.map.refresh", () => RefreshNode(SelectedTreeNode() ?? _viewRoot));
+        _forRows = shorter[..2]; _forItems = new[] { shorter[2], delete };
         var bar = Ui.Grid("Auto,Auto,*,Auto", "50", (back, 0, 0), (ScanTitle, 1, 0), (ScanSummary, 2, 0),
-            (Ui.Row(0, show, shorter[0], shorter[1], shorter[2], Ui.Divider(4),
-                B("\uE74D", "ui.map.delete", () => DeleteNodes(Selected(TreeList), false), "Danger"), Ui.Divider(4),
-                B("\uE72C", "ui.map.refresh", () => RefreshNode(SelectedTreeNode() ?? _viewRoot))), 3, 0));
+            (Ui.Row(0, show, shorter[0], shorter[1], shorter[2], Ui.Divider(4), delete, Ui.Divider(4), _refresh), 3, 0));
         // in a small window these three are icons only, so the size of the disk stays readable
         bar.SizeChanged += (_, e) => { foreach (var b in shorter) ((StackPanel)b.Content).Children[1].IsVisible = e.NewSize.Width >= 1118; };
-
 
         // tree
         Button H(string key, string sort, bool right)
@@ -79,7 +86,7 @@ public partial class MainWindow
             if ((e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Tag as string == "chevron") is { DataContext: TreeRow r }) { Toggle(r); e.Handled = true; }
         }, RoutingStrategies.Tunnel);
         TreeList.DoubleTapped += (_, e) => { if ((e.Source as StyledElement)?.DataContext is TreeRow r) { if (r.CanExpand) Toggle(r); else if (r.Node.IsSmall) Files.Open(r.Node.Parent.FullPath); else Files.Open(r.Node.FullPath); } };
-        TreeList.SelectionChanged += (_, _) => { if (SelectedTreeNode() is Node n) { SelectOnMap(n); ShowNodeStatus(n); } };
+        TreeList.SelectionChanged += (_, _) => { UpdateTools(); if (SelectedTreeNode() is Node n) { SelectOnMap(n); ShowNodeStatus(n); } };
         TreeList.AddHandler(KeyDownEvent, Tree_KeyDown, RoutingStrategies.Tunnel);
         TreeList.ContextRequested += (_, e) => OpenMenu(TreeList, "tree", e);
 
@@ -117,8 +124,9 @@ public partial class MainWindow
         // map
         var shaded = Ui.Chip(null, Loc.T("ui.map.cushion")); shaded.IsChecked = Map.Cushion = _settings.Cushion; Ui.Tip(shaded, Loc.T("ui.map.cushion.tip"));
         shaded.Click += (_, _) => { Map.Cushion = _settings.Cushion = shaded.IsChecked == true; _settings.Save(); Map.Rerender(); };
-        MapInfo.Margin = new Thickness(8, 0, 16, 0);
-        _mapPanel = Ui.Grid("Auto,*,Auto", "36,*", (Ui.Button("\uE74A", Loc.T("ui.map.up"), MapUp, "ghost", Loc.T("ui.map.up.tip")), 0, 0), (MapInfo, 1, 0),
+        MapInfo.Margin = new Thickness(12, 0, 16, 0);
+        _up = Ui.Button("\uE74A", Loc.T("ui.map.up"), MapUp, "nav", Loc.T("ui.map.up.tip")); _up.Height = 30; Map.RootChanged += () => _up.IsEnabled = CanGoUp;
+        _mapPanel = Ui.Grid("Auto,*,Auto", "36,*", (_up, 0, 0), (MapInfo, 1, 0),
             (Ui.Row(12, Ui.Text(Loc.T("ui.map.hint"), 12, "TextFaint"), shaded), 2, 0), (Ui.Card(Map), 0, 1));
         Grid.SetColumnSpan(((Grid)_mapPanel).Children[3], 3);
         Map.NodeClicked += n => { RevealInTree(n); ShowNodeStatus(n); };
@@ -136,22 +144,38 @@ public partial class MainWindow
         _mapGrid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,8,0.75*"), Margin = new Thickness(16, 0, 16, 12), IsVisible = false };
         Grid.SetRow(top, 1); Grid.SetRow(_mapSplitter, 2); Grid.SetRow(_mapPanel, 3);
         _mapGrid.Children.AddRange(new Control[] { bar, top, _mapSplitter, _mapPanel });
-        ApplyMapVisible();
+        ApplyMapVisible(); UpdateTools();
         return _mapGrid;
     }
 
 #if LOCAL_TESTS
-    public void ShowMapForTest() => ShowMap(true);
+    public void ShowMapForTest(bool on = true) => ShowMap(on);
+    internal void FocusMapForTest(Node n) => FocusMap(n);
+    internal TextBlock StatusForTest => Status;
     internal void ReadingForTest() => ShowMapPlaceholder(_drives[0].Root);
+    /// <summary>The empty disk page while pretended disks are being read, and one of them was opened.</summary>
+    internal void ReadingForTest(DriveCard[] disks, string open) { _drives.AddRange(disks.Except(_drives)); _wantOpen = open; ShowMapPlaceholder(open); UpdateProgress(); }
+    internal void ReadForTest(DriveCard[] disks) { _wantOpen = null; foreach (var d in disks) _drives.Remove(d); UpdateProgress(); }
 #endif
 
+    /// <summary>The map is there when it is switched on and there is something to draw: while a disk is read, the message about it has the whole page.</summary>
     void ApplyMapVisible()
     {
-        bool on = _settings.ShowMap;
-        _mapGrid.RowDefinitions[2].Height = new GridLength(on ? 8 : 0);
-        _mapGrid.RowDefinitions[3].Height = on ? new GridLength(0.75, GridUnitType.Star) : new GridLength(0);
+        bool on = _settings.ShowMap && _viewRoot != null; if (on == _mapPanel.IsVisible) return;
+        var rows = _mapGrid.RowDefinitions; if (!on) _mapRows = (rows[1].Height, rows[3].Height);   // as they were dragged
+        rows[1].Height = on ? _mapRows.list : GridLength.Star; rows[2].Height = new GridLength(on ? 8 : 0); rows[3].Height = on ? _mapRows.map : new GridLength(0);
         _mapSplitter.IsVisible = _mapPanel.IsVisible = on;
         Map.Enabled = on;
+    }
+
+    /// <summary>Greys out what has nothing to act on. The disk itself can be opened, but not moved or deleted.</summary>
+    void UpdateTools()
+    {
+        bool row = false, item = false;
+        foreach (var n in TreeList.SelectedItems.OfType<TreeRow>().Select(r => r.Node).Where(n => !n.IsSmall && (n.Flags & NodeFlags.Gone) == 0)) { row = true; if (item = !n.IsRoot && n.Parent != null) break; }
+        foreach (var b in _forRows) b.IsEnabled = row;
+        foreach (var b in _forItems) b.IsEnabled = item;
+        _refresh.IsEnabled = _viewRoot != null; _up.IsEnabled = CanGoUp;
     }
 
     static Control TreeRowView()
@@ -181,7 +205,7 @@ public partial class MainWindow
     static Control BigRowView()
     {
         var icon = Bind(Bind(Ui.Icon("", 15), GlyphIcon.GlyphProperty, "Icon"), GlyphIcon.BrushProperty, "IconBrush"); icon.HorizontalAlignment = HorizontalAlignment.Left;
-        var mid = Ui.Col(0, BoundText("Name"), BoundText("Folder", 12, "TextFaint")); mid.VerticalAlignment = VerticalAlignment.Center;
+        var mid = Ui.Col(0, BoundText("Name"), FolderText()); mid.VerticalAlignment = VerticalAlignment.Center;
         var g = Ui.Grid("26,*,80", "42", (icon, 0, 0), (mid, 1, 0), (BoundText("SizeText", right: true, weight: FontWeight.SemiBold), 2, 0));
         g.Margin = new Thickness(8, 0); return g;
     }
@@ -192,21 +216,41 @@ public partial class MainWindow
     {
         _viewRoot = null; _rows.ReplaceAll(Array.Empty<TreeRow>());
         ExtList.ItemsSource = null; BigList.ItemsSource = null; Map.Root = null; MapInfo.Text = "";
+        ApplyMapVisible(); UpdateTools();
     }
 
     void ShowMapPlaceholder(string path)
     {
         ClearAnalysis();
         ShowPage(MapView, "disk");
-        SetTitle(Shown(path), path); ScanSummary.Text = Loc.T("main.scan.scanning");
-        ((TextBlock)_reading.Children[1]).Text = Loc.T("main.drive.scanning"); ((TextBlock)_reading.Children[2]).Text = Shown(path); _readingBar.IsIndeterminate = _reading.IsVisible = true;
+        SetTitle(Shown(path), path); ToolTip.SetTip(ScanSummary, null);
+        ((TextBlock)_reading.Children[2]).Text = Shown(path); _reading.IsVisible = true;
+        ShowReading(); Status.Text = WaitsFor is { Queued: true } ? Loc.T("main.drive.queued") : Loc.F("main.status.scanning", Shown(path));
     }
 
-    void SetTitle(string name, string path) { ScanTitle.Text = name; ToolTip.SetTip(ScanTitle, path); }
+    /// <summary>The disk the empty page waits for. A folder that is read separately has none.</summary>
+    DriveCard WaitsFor => _wantOpen == null ? null : DriveOf(_wantOpen);
+
+    /// <summary>What the empty page says: how far its own disk is, never another one that is being read at the same time.</summary>
+    void ShowReading()
+    {
+        if (_viewRoot != null || !MapView.IsVisible) return;
+        var d = WaitsFor; bool queued = d is { Queued: true }; var (files, bytes, part) = queued ? default : Progress(d);
+        ((TextBlock)_reading.Children[1]).Text = Loc.T(queued ? "main.drive.queued" : "main.drive.scanning");
+        ScanSummary.Text = files > 0 ? Loc.P("main.scan.progress", files, Fmt.Count(files), Fmt.Size(bytes), part * 100) : Loc.T(queued ? "main.drive.queued" : "main.scan.scanning");
+        _readingBar.IsIndeterminate = files == 0; _readingBar.Value = part;
+        if (d is { Queued: false } && Status.Text == Loc.T("main.drive.queued")) Status.Text = Loc.F("main.status.scanning", Shown(_wantOpen));   // its turn has come
+    }
+
+    void SetTitle(string name, string path)
+    {
+        ScanTitle.Text = name; ToolTip.SetTip(ScanTitle, path);
+        ScanTitle.TextTrimming = name == ShortPath.Of(path) ? TextTrimming.PathSegmentEllipsis : TextTrimming.CharacterEllipsis;   // of a disk's name the beginning counts
+    }
 
     void ShowAnalysis(Node root, bool show = true, bool focus = true)
     {
-        _viewRoot = root; _reading.IsVisible = false;
+        _viewRoot = root; _reading.IsVisible = false; ApplyMapVisible();
         if (show) ShowPage(MapView, "disk");
         SetTitle(Shown(root), root.FullPath);
         UpdateSummary();
@@ -274,6 +318,7 @@ public partial class MainWindow
             _rows.ReplaceAll(list);
             foreach (var r in _rows) if (selected.Contains(r.Node)) TreeList.SelectedItems.Add(r);
         }, () => focus != null && RowOf(focus) is TreeRow r && TreeList.SelectedItems.Contains(r) ? r : null);
+        UpdateTools();
     }
 
     // ---------- the keyboard in lists ----------
@@ -367,14 +412,25 @@ public partial class MainWindow
         Dispatcher.UIThread.Post(() => TreeList.ContainerFromItem(row)?.Focus(), DispatcherPriority.Background);
     }
 
-    void ShowNodeStatus(Node n) => Status.Text = n.IsSmall
+    string _nodeStatus;
+    void ShowNodeStatus(Node n)
+    {
+        Status.Text = _nodeStatus = NodeText(n);
+        Status.TextTrimming = TextTrimming.PathSegmentEllipsis; ToolTip.SetTip(Status, n.IsSmall ? n.Parent?.FullPath : n.FullPath);
+    }
+
+    /// <summary>Nothing is chosen any more: the line at the bottom must not go on about the last file.</summary>
+    void ClearNodeStatus() { if (Status.Text == _nodeStatus) Status.Text = ""; }
+
+    string NodeText(Node n) => n.IsSmall
         ? $"{Shown(n)}   ·   {Fmt.Size(n.Size)}   ·   {Loc.T("main.node.small")}"
         : $"{Shown(n)}   ·   {Fmt.Size(n.Size)}   ·   {(n.IsDir ? Loc.P("main.n.files", n.Files, Fmt.Count(n.Files)) : ExtTable.Name(n.Ext) is { Length: > 0 } x ? Loc.F("main.node.extfile", x) : Loc.T("main.node.file"))}   ·   {Fmt.Date(n.LastWrite)}";
 
     // ---------- map + side lists ----------
 
     void FocusMap(Node n) { Map.Root = n; MapInfo.Text = MapCaption(n); SelectOnMap(SelectedTreeNode()); }
-    void MapUp() { if (Map.Root is { Parent: not null } cur && cur != _viewRoot) FocusMap(cur.Parent); }
+    bool CanGoUp => Map.Root is { Parent: not null } cur && cur != _viewRoot;
+    void MapUp() { if (CanGoUp) FocusMap(Map.Root.Parent); }
     string MapCaption(Node n) => n == null ? "" : $"{Shown(n)}  ·  {Fmt.Size(n.Size)}";
     void SelectOnMap(Node n) => Map.Selected = n == null || n == Map.Root ? null : n;
 

@@ -129,6 +129,7 @@
     <Style Selector="Button.danger:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource Danger}"/><Setter Property="Foreground" Value="White"/></Style>
     <Style Selector="Button.ghost"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource TextDim}"/><Setter Property="Padding" Value="8,0"/></Style>
     <Style Selector="Button.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="BorderBrush" Value="Transparent"/></Style>
+    <Style Selector="Button.ghost:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/></Style>
     <Style Selector="Button.icon"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource TextDim}"/><Setter Property="Width" Value="34"/><Setter Property="Height" Value="34"/><Setter Property="Padding" Value="0"/></Style>
     <Style Selector="Button.icon:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="BorderBrush" Value="Transparent"/></Style>
     <!-- the way back (home, disks): always looks like a button, also without the mouse on it -->
@@ -146,8 +147,15 @@
     <Style Selector="ToggleButton:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource AccentSoft}"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource AccentHover}"/></Style>
     <Style Selector="ToggleButton:checked:pressed /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#342E66"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource Accent}"/></Style>
     <Style Selector="ToggleButton.tab"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="CornerRadius" Value="7"/><Setter Property="Height" Value="28"/><Setter Property="Margin" Value="0"/><Setter Property="HorizontalAlignment" Value="Stretch"/></Style>
+    <!-- the mouse on a tab is weaker than the open one, so two never look open -->
+    <Style Selector="ToggleButton.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource Bg2}"/><Setter Property="BorderBrush" Value="Transparent"/></Style>
     <Style Selector="ToggleButton.tab:checked /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource Bg3}"/><Setter Property="BorderBrush" Value="Transparent"/></Style>
     <Style Selector="ToggleButton.tab:pressed /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource Bg4}"/><Setter Property="BorderBrush" Value="Transparent"/></Style>
+
+    <!-- the menu of the care page: the open tool in the colour of a selected row -->
+    <Style Selector="Border.mark"><Setter Property="Background" Value="{StaticResource AccentSoft}"/></Style>
+    <Style Selector="ToggleButton.side:checked Border.mark"><Setter Property="Background" Value="#3B3470"/></Style>
+    <Style Selector="ToggleButton.side:checked /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource AccentSoft}"/><Setter Property="BorderBrush" Value="Transparent"/></Style>
 
     <!-- sizes written in the theme's own template only give way to a style with a condition, so :not() with a class nothing has -->
     <Style Selector="ToggleSwitch:not(.theme) /template/ Ellipse#SwitchKnobOff"><Setter Property="Width" Value="16"/><Setter Property="Height" Value="16"/></Style>

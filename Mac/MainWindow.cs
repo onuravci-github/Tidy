@@ -43,7 +43,7 @@ public partial class MainWindow : Window
     readonly Grid Root = new() { RowDefinitions = new RowDefinitions(FormattableString.Invariant($"{TitleBar},*,32")) };
     readonly Panel _pages = new();
     readonly TextBlock Status = Ui.Text("", 12, "TextDim"), IndexStatus = Ui.Text("", 12, "TextFaint"), DeleteText = Ui.Text("", 12, "TextDim");
-    readonly StackPanel _nav;
+    readonly StackPanel _nav; readonly Button _home;
     readonly GlyphIcon _navIcon = Ui.Icon("\uEDA2", 20, "AccentHover");
     readonly TextBlock _navName = Ui.Text("", 17, weight: FontWeight.SemiBold);
     readonly ProgressBar _scanBar = new() { Width = 160, Height = 4, MinHeight = 4, Maximum = 1, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
@@ -65,7 +65,7 @@ public partial class MainWindow : Window
         _drives = MacDisks.List(startupOnly: true);   // the others follow in Start, in the background
 
         Places.DiskName = DiskName;
-        _nav = Ui.Row(12, Ui.Button("\uE80F", Loc.T("ui.top.backhome"), ShowLaunch, "nav", Loc.T("ui.top.backhome.tip")), Ui.Row(8, _navIcon, _navName));
+        _home = Ui.Button("\uE80F", Loc.T("ui.top.backhome"), ShowLaunch, "nav"); _nav = Ui.Row(12, _home, Ui.Row(8, _navIcon, _navName));
         _nav.IsVisible = false;
         Root.Children.Add(BuildTitleBar());
         _pages.Children.AddRange(new[] { LaunchView = BuildLaunch(), HomeView = BuildHome(), MapView = BuildMap(), SearchView = BuildSearch(), CareHost });
@@ -205,6 +205,8 @@ public partial class MainWindow : Window
         DeleteText.IsVisible = false; DeleteText.MaxWidth = 420;
         DeleteText.PointerPressed += (_, _) => { if (!_deleting) { _deleteErrors.Clear(); UpdateDeleteRow(); } };
         Status.Margin = new Thickness(16, 0);
+        // only the line about a file has a path to cut and to show in full (ShowNodeStatus)
+        Status.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) { Status.TextTrimming = TextTrimming.CharacterEllipsis; ToolTip.SetTip(Status, null); } };
         _moveText.MaxWidth = 420; _moveStop = Ui.Button(null, Loc.T("dialog.cancel"), CancelMove); _moveStop.Height = 28; _moveStop.FontSize = 12; _moveStop.Padding = new Thickness(10, 0); _moveStop.CornerRadius = new CornerRadius(5);
         _moveRow = Ui.Row(8, _moveText, _moveStop); _moveRow.IsVisible = false;
         var right = Ui.Row(14, _moveRow, DeleteText, _scanBar, IndexStatus); right.Margin = new Thickness(0, 0, 16, 0);
@@ -225,7 +227,7 @@ public partial class MainWindow : Window
             if (SearchBox.IsFocused) FocusManager.Focus(null);
         }
         if (leaving && page == MapView) RefreshViewIfDirty();   // what changed while another page was shown
-        _nav.IsVisible = section != null;
+        _nav.IsVisible = section != null; HomeKey(page != MapView);
         if (section == null) { _launchTimer.Start(); return; }
         _launchTimer.Stop();
         (_navIcon.Glyph, _navName.Text) = section switch
@@ -233,6 +235,9 @@ public partial class MainWindow : Window
             "search" => ("\uE721", Loc.T("launch.section.search")), "care" => ("\uE90F", Loc.T("launch.section.care")), _ => ("\uEDA2", Loc.T("launch.section.disk")),
         };
     }
+
+    /// <summary>⌘← is named on the Home button only where it leads home: from the map and the Xcode list it is one step back (StepBack).</summary>
+    internal void HomeKey(bool leadsHome) => ToolTip.SetTip(_home, Loc.T(leadsHome ? "ui.top.backhome.tip" : "mac.top.backhome.tip"));
 
     // ---------- start page ----------
 
@@ -318,6 +323,7 @@ public partial class MainWindow : Window
             (Ui.Col(4, Ui.Text(Loc.T("ui.home.title"), 18, weight: FontWeight.SemiBold), Ui.Text(Loc.T("ui.home.sub"), 13, "TextDim", wrap: true)), 0, 0),
             (Ui.Row(8, Ui.Button("\uE838", Loc.T("ui.home.pickfolder"), PickFolder, tip: Loc.T("ui.home.pickfolder.tip")),
                 Ui.Button("\uE72C", Loc.T("ui.home.rescanall"), async () => { await RefreshDisks(); foreach (var d in _drives.Where(d => d.Indexed || d.Node != null).ToList()) await ScanDrive(d); }, tip: Loc.T("ui.home.rescanall.tip"))), 1, 0));
+        head.Children[0].Margin = new Thickness(0, 0, 24, 0);   // room between the sentence and the buttons
         var body = Ui.Col(24, head, _driveList); body.Margin = new Thickness(32, 24); body.MaxWidth = 1240;
         return new ScrollViewer { Content = body, IsVisible = false };
     }
@@ -428,9 +434,9 @@ public partial class MainWindow : Window
 
     /// <summary>"Macintosh HD" for the top folder of a disk (its path is only "/"), null for everything else.</summary>
     string DiskName(Node n) => n is { Parent: null } ? _drives.FirstOrDefault(d => d.Node == n || d.Root == n.Name)?.Title : null;
-    /// <summary>A place as people know it: the disk's name or the full path.</summary>
-    string Shown(Node n) => n.IsSmall && n.Parent != null ? Shown(n.Parent) + "  ·  " + n.DisplayName : DiskName(n) ?? n.FullPath;
-    string Shown(string path) => _drives.FirstOrDefault(d => d.Root == path)?.Title ?? path;
+    /// <summary>A place as people know it: the disk's name or the path, "~" for the user's own folder.</summary>
+    string Shown(Node n) => n.IsSmall && n.Parent != null ? Shown(n.Parent) + "  ·  " + n.DisplayName : DiskName(n) ?? ShortPath.Of(n.FullPath);
+    string Shown(string path) => _drives.FirstOrDefault(d => d.Root == path)?.Title ?? ShortPath.Of(path);
 
     /// <summary>The disk a path is on: the longest matching root ("/Volumes/X" before "/").</summary>
     DriveCard DriveOf(string path) => _drives
@@ -441,8 +447,8 @@ public partial class MainWindow : Window
     {
         if (c.Node != null && c.Scanner == null) { ShowAnalysis(c.Node); return; }
         _wantOpen = c.Root;
+        if (c.Scanner == null) _ = ScanDrive(c);   // first, so the page knows if the disk has to wait for another one
         ShowMapPlaceholder(c.Root);
-        if (c.Scanner == null) _ = ScanDrive(c);
     }
 
     /// <summary>Opens any folder: instantly if its disk is scanned, otherwise after scanning it separately.</summary>
@@ -452,16 +458,16 @@ public partial class MainWindow : Window
         var drive = DriveOf(path);
         if (drive != null && path.Equals(drive.Root, StringComparison.OrdinalIgnoreCase)) { OpenDrive(drive); return; }
         if (drive?.Node != null && drive.Scanner == null && Scanner.FindPath(drive.Node, path) is { IsDir: true } n) { ShowAnalysis(n); RefreshNode(n, quiet: true); return; }
+        _wantOpen = drive is { Scanner: not null } ? path : null;
         ShowMapPlaceholder(path);
-        if (drive is { Scanner: not null }) { _wantOpen = path; return; }
-        Status.Text = Loc.F("main.status.scanning", path);
+        if (_wantOpen != null) return;
         try
         {
             var sw = Stopwatch.StartNew();
             var node = await Task.Run(() => new Scanner().Scan(path, CancellationToken.None));
             _extraRoots[path] = node;
             ShowAnalysis(node);
-            Status.Text = Loc.P("main.status.scanned", node.Files, path, Fmt.Count(node.Files), sw.Elapsed.TotalSeconds);
+            Status.Text = Loc.P("main.status.scanned", node.Files, Shown(path), Fmt.Count(node.Files), sw.Elapsed.TotalSeconds);
         }
         catch (Exception ex) { await Tell(Loc.T("main.scanfail.title"), ex.Message); ShowHome(); }
     }
@@ -504,17 +510,23 @@ public partial class MainWindow : Window
         finally { _scanLock.Release(); }
     }
 
+    static (long files, long bytes, double part) Progress(DriveCard d)
+    {
+        if (d?.Scanner is not { } s) return default;
+        long fc = Interlocked.Read(ref s.FileCount), by = Interlocked.Read(ref s.Bytes);
+        return (fc, by, d.Used > 0 ? Math.Min(1, (double)by / d.Used) : 0);
+    }
+
     void UpdateProgress()
     {
+        ShowReading();
         var d = _drives.FirstOrDefault(x => x.Scanner != null && !x.Queued);
         _scanBar.IsVisible = d != null;
         if (d == null) { if (_drives.All(x => x.Scanner == null)) _progressTimer.Stop(); UpdateIndexStatus(); return; }
-        long fc = Interlocked.Read(ref d.Scanner.FileCount), by = Interlocked.Read(ref d.Scanner.Bytes);
-        double pct = d.Used > 0 ? Math.Min(1, (double)by / d.Used) : 0;
+        var (fc, by, pct) = Progress(d);
         d.SetState(Loc.P("main.drive.progress", fc, Fmt.Count(fc), Fmt.Size(by)), 0xFFB8AEFF);
         _scanBar.Value = pct;
         IndexStatus.Text = Loc.P("main.index.scanning", fc, d.Title, Fmt.Count(fc));
-        if (MapView.IsVisible && _viewRoot == null) { ScanSummary.Text = Loc.P("main.scan.progress", fc, Fmt.Count(fc), Fmt.Size(by), pct * 100); _readingBar.IsIndeterminate = false; _readingBar.Value = pct; }
     }
 
     void UpdateIndexStatus()

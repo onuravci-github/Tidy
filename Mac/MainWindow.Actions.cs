@@ -353,7 +353,7 @@ public partial class MainWindow
         finally { _moving = null; _moveRow.IsVisible = false; }
         if (FindAnywhere(dest) is Node t) RefreshNode(t, quiet: true);
         AfterTreeChange();
-        Status.Text = stop.IsCancellationRequested ? Loc.F("mac.move.stopped", moved, items.Count) : Loc.P("main.move.done", moved, moved, dest);
+        Status.Text = stop.IsCancellationRequested ? Loc.F("mac.move.stopped", moved, items.Count) : Loc.P("main.move.done", moved, moved, Shown(dest));
         if (errors.Count > 0) await Tell(Loc.T("main.move.self.title"), string.Join("\n", errors));
         App.CheckPendingUpdate();   // a new version that waited for the move
     }
@@ -379,7 +379,7 @@ public partial class MainWindow
         }
         string path = n.FullPath;
         if (!Directory.Exists(path)) { RemoveNode(n); AfterTreeChange(); return; }
-        if (!quiet) Status.Text = Loc.F("main.status.rescanning", path);
+        if (!quiet) Status.Text = Loc.F("main.status.rescanning", Shown(path));
         Node fresh;
         try { fresh = await Task.Run(() => new Scanner().Scan(path, CancellationToken.None, n.Parent)); }
         catch (Exception ex) { Status.Text = Loc.F("main.status.refreshfail", ex.Message); return; }
@@ -390,7 +390,7 @@ public partial class MainWindow
         if (_viewRoot == n) { _viewRoot = fresh; _expanded.Add(fresh); }
         if (wasMap) Map.Root = fresh;
         AfterTreeChange();
-        if (!quiet) { RevealInTree(fresh); Status.Text = Loc.P("main.status.refreshed", fresh.Files, path, Fmt.Size(fresh.Size), Fmt.Count(fresh.Files)); }
+        if (!quiet) { RevealInTree(fresh); Status.Text = Loc.P("main.status.refreshed", fresh.Files, Shown(path), Fmt.Size(fresh.Size), Fmt.Count(fresh.Files)); }
     }
 
     void AfterTreeChange()

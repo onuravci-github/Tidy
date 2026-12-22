@@ -79,7 +79,7 @@ public sealed partial class QuickWindow
     {
         var box = IconBox(r, 44, 20); box.HorizontalAlignment = HorizontalAlignment.Left;
         var size = Ui.Text(r.SizeText, 12, "TextFaint"); size.HorizontalAlignment = HorizontalAlignment.Right; size.VerticalAlignment = VerticalAlignment.Top;
-        var name = NameText(r, 13.5, 2); name.FontWeight = FontWeight.SemiBold; name.Margin = new Thickness(0, 8, 0, 0); var folder = Ui.Text(ShortFolder(r.Folder), 12, "TextFaint", margin: new Thickness(0, 3, 0, 0));
+        var name = NameText(r, 13.5, 2); name.FontWeight = FontWeight.SemiBold; name.Margin = new Thickness(0, 8, 0, 0); var folder = Ui.Text(ShortFolder(ShortPath.Of(r.Folder)), 12, "TextFaint", margin: new Thickness(0, 3, 0, 0));
         var b = new Border { Height = 134, Background = Ui.Res("Bg2"), CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 12, 12, 8), Margin = new Thickness(0, 0, 6, 0), Cursor = Hand, BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent,
             Child = Ui.Col(0, new Panel { Children = { box, size } }, name, folder) };
         return Ui.Tip(b, r.Folder);
@@ -88,7 +88,7 @@ public sealed partial class QuickWindow
     static Border Row(HitRow r)
     {
         var box = IconBox(r, 32, 14); box.HorizontalAlignment = HorizontalAlignment.Left;
-        var words = Ui.Col(0, NameText(r, 13.5), Ui.Text(r.Folder, 12, "TextFaint")); words.VerticalAlignment = VerticalAlignment.Center; words.Margin = new Thickness(2, 0, 12, 0);
+        var words = Ui.Col(0, NameText(r, 13.5), Ui.PathText(r.Folder)); words.VerticalAlignment = VerticalAlignment.Center; words.Margin = new Thickness(2, 0, 12, 0);
         var g = Ui.Grid("42,*,Auto", "46", (box, 0, 0), (words, 1, 0), (Ui.Text(r.SizeText, 13, "TextDim"), 2, 0)); g.Margin = new Thickness(10, 0, 12, 0);
         return new Border { Height = RowHeight, Child = g, CornerRadius = new CornerRadius(8), Margin = new Thickness(6, 0), Background = Brushes.Transparent };
     }
@@ -105,7 +105,7 @@ public sealed partial class QuickWindow
     static string ShortFolder(string f)
     {
         char s = Path.DirectorySeparatorChar; var parts = (f ?? "").Split(s, StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length <= 2 ? f : "…" + s + string.Join(s, parts[^2..]);
+        return parts.Length <= 2 || parts is ["~", _, _] ? f : "…" + s + string.Join(s, parts[^2..]);
     }
 
     void Hook(Border el, HitRow r)

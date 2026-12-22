@@ -2,6 +2,7 @@
 ui.tree.denied.tip=Bu klasörün bir kısmı okunamadı (görmek için Ayarlar'dan Tam Disk Erişimi ver)
 ui.drive.card.tip=Tıkla: incele · Sağ tık: yeniden tara, Finder'da aç
 ui.top.backhome.tip=Ana sayfaya dön (⌘←)
+mac.top.backhome.tip=Ana sayfaya dön
 ui.top.settings.tip=Ayarlar (⌘,)
 ui.map.drives.tip=Disk listesine dön (⌘←)
 ui.map.drives=Diskler

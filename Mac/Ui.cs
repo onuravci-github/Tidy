@@ -1,3 +1,4 @@
+using System.IO;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -15,6 +16,16 @@ public sealed class LineRoom : Avalonia.Data.Converters.IValueConverter
     public object ConvertBack(object v, Type t, object p, System.Globalization.CultureInfo c) => throw new NotSupportedException();
 }
 
+/// <summary>A path the way a Mac shows it: "~/Documents" for what is in the user's own folder.</summary>
+public sealed class ShortPath : Avalonia.Data.Converters.IValueConverter
+{
+    public static readonly ShortPath I = new();
+    static readonly string Home = NameForm.Nfc(Path.TrimEndingDirectorySeparator(Path.GetFullPath(CareView.Home)));
+    public static string Of(string path) => path != null && NameForm.IsUnder(path, Home) ? "~" + NameForm.Nfc(path)[Home.Length..] : path;
+    public object Convert(object v, Type t, object p, System.Globalization.CultureInfo c) => Of(v as string);
+    public object ConvertBack(object v, Type t, object p, System.Globalization.CultureInfo c) => throw new NotSupportedException();
+}
+
 /// <summary>Small building blocks for the Mac screens.</summary>
 public static class Ui
 {
@@ -29,6 +40,13 @@ public static class Ui
         };
         if (color == "TextFaint") t.Classes.Add("faint"); else t.Foreground = Res(color);   // a class, so it can get lighter in a selected row
         return t;
+    }
+
+    /// <summary>A path in one line: short, cut in the middle so its last part stays, the whole of it in the tooltip.</summary>
+    public static TextBlock PathText(string path, double size = 12, string color = "TextFaint")
+    {
+        var t = Text(ShortPath.Of(path), size, color); t.TextTrimming = TextTrimming.PathSegmentEllipsis;
+        return Tip(t, path);
     }
 
     public static GlyphIcon Icon(string glyph, double size = 15, string color = null) => new()
@@ -127,7 +145,7 @@ public static class Ui
 
     public static MenuItem Menu(string text, string glyph, Action act, KeyGesture gesture = null)
     {
-        var m = new MenuItem { Header = text, Icon = Icon(glyph, 14), InputGesture = gesture };
+        var m = new MenuItem { Header = text, Icon = glyph == null ? null : Icon(glyph, 14), InputGesture = gesture };
         m.Click += (_, _) => act();
         return m;
     }

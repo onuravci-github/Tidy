@@ -2,6 +2,7 @@
 ui.tree.denied.tip=Part of this folder couldn't be read (allow Full Disk Access in Settings to see it)
 ui.drive.card.tip=Click: explore · Right-click: rescan, open in Finder
 ui.top.backhome.tip=Back to home (⌘←)
+mac.top.backhome.tip=Back to home
 ui.top.settings.tip=Settings (⌘,)
 ui.map.drives.tip=Back to the disk list (⌘←)
 ui.map.drives=Disks

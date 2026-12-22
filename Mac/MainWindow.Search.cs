@@ -72,9 +72,9 @@ public partial class MainWindow
         var open = Ui.Button(null, Loc.T("ui.preview.open"), () => { if (_prevRow != null) OpenHit(_prevRow.Node, false); }, "accent", Loc.T("ui.preview.open.tip"));
         var show = Ui.Button(null, Loc.T("ui.preview.reveal"), () => { if (_prevRow != null) OpenHit(_prevRow.Node, true); }, tip: Loc.T("ui.preview.reveal.tip"));
         open.HorizontalAlignment = show.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var pic = Ui.Card(new Panel { Children = { _prevIcon, _prevImage, _prevApp } }, radius: 8, bg: "Bg2"); pic.Height = 260;
-        _preview = Ui.Card(Ui.Grid("*", "Auto,*,Auto", (pic, 0, 0), (Ui.Col(6, _prevName, _prevFolder, new Border { Height = 1, Background = Ui.Res("Line"), Margin = new Thickness(0, 6) }, _prevMeta), 0, 1), (Ui.Grid("*,8,*", "Auto", (open, 0, 0), (show, 2, 0)), 0, 2)), new Thickness(16));
-        ((Control)((Grid)_preview.Child).Children[1]).Margin = new Thickness(0, 16, 0, 0);
+        // icons get smaller with the picture area, pictures fill it
+        var pic = Ui.Card(new Panel { Children = { new Viewbox { StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(0, 8), Child = new Panel { Children = { _prevIcon, _prevApp } } }, _prevImage } }, radius: 8, bg: "Bg2");
+        _preview = Ui.Card(new PreviewPanel(pic, Ui.Col(6, _prevName, _prevFolder, new Border { Height = 1, Background = Ui.Res("Line"), Margin = new Thickness(0, 6) }, _prevMeta), Ui.Grid("*,8,*", "Auto", (open, 0, 0), (show, 2, 0))), new Thickness(16));
         _preview.Width = 340; _preview.Margin = new Thickness(12, 0, 0, 0); _preview.IsVisible = false;
 
         var page = Ui.Grid("*,Auto", "Auto,Auto,*", (filters, 0, 0), (head, 0, 1), (Ui.Card(new Panel { Children = { HitList, _empty } }), 0, 2), (_preview, 1, 2));
@@ -106,7 +106,7 @@ public partial class MainWindow
         box.DataContextChanged += (_, _) => { if (box.DataContext is HitRow r) Thumbs.Ask(r); };
         var name = new TextBlock { FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis };
         name.Inlines = new InlineCollection { Bind(new Run(), Run.TextProperty, "Pre"), Bind(new Run { Foreground = new SolidColorBrush(Color.Parse("#B8AEFF")), FontWeight = FontWeight.SemiBold, Background = Ui.Res("AccentSoft") }, Run.TextProperty, "Mid"), Bind(new Run(), Run.TextProperty, "Post") };
-        var mid = Ui.Col(2, name, BoundText("Folder", 12, "TextFaint")); mid.VerticalAlignment = VerticalAlignment.Center; mid.Margin = new Thickness(4, 0, 16, 0);
+        var mid = Ui.Col(2, name, FolderText()); mid.VerticalAlignment = VerticalAlignment.Center; mid.Margin = new Thickness(4, 0, 16, 0);
         var date = BoundText("DateText", 12, "TextDim"); date.Margin = new Thickness(16, 0, 0, 0);
         var g = Ui.Grid("48,*,136,88,128", "52", (box, 0, 0), (mid, 1, 0), (BoundText("KindText", 12, "TextDim"), 2, 0), (BoundText("SizeText", right: true, weight: FontWeight.SemiBold), 3, 0), (date, 4, 0));
         g.Margin = new Thickness(8, 0); return g;
@@ -145,20 +145,38 @@ public partial class MainWindow
 
     void ScopeMenu(Control at)
     {
-        var m = new ContextMenu();
-        m.Items.Add(Ui.Menu(Loc.T("main.scope.all"), "\uE8CC", () => SetScope(null, Loc.T("main.scope.all"))));
-        foreach (var d in _drives.Where(d => d.Node != null)) m.Items.Add(Ui.Menu(d.Title, "\uEDA2", () => SetScope(d.Node, d.Title)));
-        if (SelectedTreeNode() is Node sel && (sel.IsDir ? sel : sel.Parent) is Node dir) m.Items.Add(Ui.Menu(Loc.F("main.scope.mapfolder", DiskName(dir) ?? dir.Name), "\uE8B7", () => SetScope(dir, DiskName(dir) ?? dir.Name)));
+        KeepScope();
+        // a drop-down list: right below its button, with a check at the current choice
+        var m = new ContextMenu { Placement = PlacementMode.BottomEdgeAlignedLeft, VerticalOffset = 4 }; bool marked = false;
+        void Add(Node n, string label, string text = null) { bool on = n == _scopeNode && !marked; marked |= on; m.Items.Add(Ui.Menu(text ?? label, on ? "\uE73E" : null, () => SetScope(n, label))); }
+        Add(null, Loc.T("main.scope.all"));
+        foreach (var d in _drives.Where(d => d.Node != null)) Add(d.Node, d.Title);
+        if (SelectedTreeNode() is Node sel && (sel.IsDir ? sel : sel.Parent) is Node dir) Add(dir, DiskName(dir) ?? dir.Name, Loc.F("main.scope.mapfolder", DiskName(dir) ?? dir.Name));
+        if (!marked) Add(_scopeNode, _scopeText.Text);   // a folder chosen earlier
         m.Items.Add(new Separator());
-        m.Items.Add(Ui.Menu(Loc.T("main.scope.pick"), "\uE838", async () =>
+        m.Items.Add(Ui.Menu(Loc.T("main.scope.pick"), null, async () =>
         {
             var p = await ChooseFolder(Loc.T("main.scope.pick.title")); if (p == null) return;
             if (FindAnywhere(Scanner.NormalizeRoot(p)) is Node n) SetScope(n, DiskName(n) ?? n.Name); else await Tell(Loc.T("main.scope.notfound.title"), Loc.T("main.scope.notfound.text"));
         }));
+#if LOCAL_TESTS
+        ScopeMenuForTest = m;
+#endif
         m.Open(at);
     }
 
+#if LOCAL_TESTS
+    internal ContextMenu ScopeMenuForTest;
+#endif
+
     void SetScope(Node n, string label) { _scopeNode = n; _scopeText.Text = label; RunSearch(); }
+
+    /// <summary>A new scan replaces the nodes: the chosen place is looked up again. If it is gone, the search is everywhere, and the button says so.</summary>
+    void KeepScope()
+    {
+        if (_scopeNode == null || (_scopeNode.Flags & NodeFlags.Gone) == 0) return;
+        if ((_scopeNode = FindAnywhere(_scopeNode.FullPath)) == null) _scopeText.Text = Loc.T("main.scope.all");
+    }
 
     async void RunSearch()
     {
@@ -173,7 +191,7 @@ public partial class MainWindow
             var since = days switch { 1 => t, 7 => t.AddDays(-(((int)t.DayOfWeek + 6) % 7)), 31 => new DateTime(t.Year, t.Month, 1), _ => new DateTime(t.Year, 1, 1) };
             q.MinDate = since.ToUniversalTime().Ticks;
         }
-        if (_scopeNode != null && (_scopeNode.Flags & NodeFlags.Gone) == 0) q.Scope = _scopeNode;
+        KeepScope(); if (_scopeNode != null) q.Scope = _scopeNode;
         bool blank = q.IsEmpty;
 
         _recent.Children.Clear(); _apps.Children.Clear();
@@ -185,7 +203,7 @@ public partial class MainWindow
         if (!blank && !q.HasFilter)
             foreach (var (a, _, _, _) in FindApps(text, 4)) _apps.Children.Add(AppButton(a, text));
 
-        if (!_indexReady) { HitList.ItemsSource = null; _hitsFor = null; _openWhenFound = null; _resultTitle.Text = Loc.T(blank ? "main.search.recentchanged" : "main.search.results"); _resultInfo.Text = ""; ShowEmpty("main.search.notready.title", "main.search.notready.text"); return; }
+        if (!_indexReady) { HitList.ItemsSource = null; _hitsFor = null; _openWhenFound = null; _resultTitle.Text = Loc.T(blank ? "main.search.recentchanged" : "main.search.results"); _resultInfo.Text = ""; ShowEmpty("main.search.notready.title", "main.search.notready.text"); ClearNodeStatus(); return; }
         int seq = ++_searchSeq; var idx = _index; var sw = Stopwatch.StartNew();
         var (hits, total, fuzzy, similar) = await Task.Run(() => { var r = idx.Query(q, 500, out int t, out bool f, out int sim); return (r, t, f, sim); });
         if (seq != _searchSeq) return;
@@ -211,6 +229,7 @@ public partial class MainWindow
         if (fuzzy) info += " · " + Loc.T("main.search.fuzzy"); else if (similar > 0) info += " · " + Loc.P("main.search.similar", similar, similar);
         _resultInfo.Text = info;
         if (_openWhenFound is { } w) { _openWhenFound = null; if (rows.Count > 0 && w.text == text && SearchBox.Text == text && SearchView.IsVisible) OpenHit(rows[0].Node, w.reveal); }
+        if (rows.Count == 0) ClearNodeStatus();
         if (rows.Count == 0) ShowEmpty(_apps.Children.Count > 0 ? "main.search.nofiles" : "main.search.none", _apps.Children.Count > 0 ? "main.search.none.apps" : q.HasFilter ? "main.search.none.filtered" : "main.search.none.text"); else _empty.IsVisible = false;
         UpdatePreview();
     }
@@ -241,13 +260,38 @@ public partial class MainWindow
         if (h == null || !_preview.IsVisible) { _prevRow = null; return; }
         if (h == _prevRow) return;
         _prevRow = h; var n = h.Node;
-        _prevName.Text = n.Name; _prevFolder.Text = h.Folder;
+        _prevName.Text = n.Name; _prevFolder.Text = ShortPath.Of(h.Folder); ToolTip.SetTip(_prevFolder, h.Folder);
         string kind = n.IsDir ? Loc.T("preview.folder") : ExtTable.Name(n.Ext) is { Length: > 0 } ext ? Loc.F("preview.extfile", ext.ToUpperInvariant()) : Loc.T("preview.file");
         _prevMeta.Text = n.IsDir ? Loc.P("preview.meta.dir", n.Files, kind, Fmt.Size(n.Size), Fmt.Count(n.Files), Fmt.Date(n.LastWrite)) : Loc.F("preview.meta.file", kind, Fmt.Size(n.Size), Fmt.Date(n.LastWrite));
         _prevIcon.Glyph = h.Icon; _prevIcon.Brush = h.IconBrush;
         ShowPicture(h.Thumb as Bitmap, h.AppIcon as Bitmap);   // what the row already has, until the large one is there
         var pic = await Thumbs.Large(n);
         if (_prevRow == h && pic != null) ShowPicture(pic.IsIcon ? null : pic.Image, pic.IsIcon ? pic.Image : null);
+    }
+
+    /// <summary>
+    /// Picture, words and buttons below each other. The words and the buttons always have their own room; the picture gets what they
+    /// leave, 260 at most, so in a low window it is smaller.
+    /// </summary>
+    internal sealed class PreviewPanel : Panel
+    {
+        const double Tall = 260, Low = 60, Gap = 16;
+        readonly Control _pic, _words, _buttons; double _height;
+        public PreviewPanel(Control pic, Control words, Control buttons) { _pic = pic; _words = words; _buttons = buttons; words.ClipToBounds = true; Children.AddRange(new[] { pic, words, buttons }); }
+
+        protected override Size MeasureOverride(Size room)
+        {
+            _words.Measure(new Size(room.Width, double.PositiveInfinity)); _buttons.Measure(new Size(room.Width, double.PositiveInfinity));
+            double rest = _words.DesiredSize.Height + _buttons.DesiredSize.Height + 2 * Gap; _height = Math.Clamp(room.Height - rest, Low, Tall);
+            _pic.Measure(new Size(room.Width, _height)); return new Size(0, Math.Min(room.Height, rest + _height));
+        }
+
+        protected override Size ArrangeOverride(Size size)
+        {
+            double below = size.Height - _buttons.DesiredSize.Height, top = _height + Gap;
+            _pic.Arrange(new Rect(0, 0, size.Width, _height)); _words.Arrange(new Rect(0, top, size.Width, Math.Max(0, Math.Min(_words.DesiredSize.Height, below - Gap - top)))); _buttons.Arrange(new Rect(0, below, size.Width, _buttons.DesiredSize.Height));
+            return size;
+        }
     }
 
     void ShowPicture(Bitmap picture, Bitmap icon) { _prevImage.Source = picture; _prevApp.Source = picture == null ? icon : null; _prevIcon.IsVisible = picture == null && icon == null; }

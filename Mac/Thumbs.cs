@@ -15,9 +15,11 @@ public static class Thumbs
 {
     /// <summary>Pixels of the longer side: rows and cards · the preview panel.</summary>
     public const int Small = 128, Big = 640;
-    const int MaxSmall = 400, MaxBig = 12, MaxQueue = 120, AtOnce = 4;   // about 26 MB and 20 MB at most
+    /// <summary>So many are drawn at the same time.</summary>
+    public const int AtOnce = 4;
+    const int MaxSmall = 400, MaxBig = 12, MaxQueue = 120;   // about 26 MB and 20 MB at most
 
-    sealed class Job { public string Key, Path, Ext; public long Size; public bool Item, Picture; public int Px; public readonly List<Action<Pic>> Done = new(); }
+    sealed class Job { public string Key, Path, Ext; public long Size; public bool Item, Picture; public int Px; public readonly List<Action<Pic>> Done = new(); public readonly List<Action> Nothing = new(); }
 
     static readonly Worker Files_ = new("files", 4000), Icons_ = new("file icons", 4000);
     static readonly Worker[] Images_ = { new("pictures 1", 8000), new("pictures 2", 8000) }; static int _turn;
@@ -62,6 +64,14 @@ public static class Thumbs
     /// <summary>An app's or folder's own icon.</summary>
     public static void Icon(string path, Action<Pic> done) => Get(path, null, Small, done);
 
+    /// <summary>The same with an answer in every case. No icon and dropped: newer requests pushed this one out of the queue, it can be asked for again.</summary>
+    public static Task<(Pic icon, bool dropped)> IconOf(string path)
+    {
+        var t = new TaskCompletionSource<(Pic, bool)>(TaskCreationOptions.RunContinuationsAsynchronously);   // not in the middle of the queue's own work
+        if (!Get(path, null, Small, p => t.TrySetResult((p, p == null)), () => t.TrySetResult(default))) t.TrySetResult(default);
+        return t.Task;
+    }
+
     /// <summary>The large picture for the preview panel; null if there is nothing to show.</summary>
     public static Task<Pic> Large(Node n)
     {
@@ -76,8 +86,8 @@ public static class Thumbs
         return Get(n.FullPath, n, px, done);
     }
 
-    /// <summary>False if there is no picture. <paramref name="done"/> can come at once.</summary>
-    static bool Get(string path, Node file, int px, Action<Pic> done)
+    /// <summary>False if there is no picture. <paramref name="done"/> can come at once, with null when the request was dropped; <paramref name="nothing"/> when none was found.</summary>
+    static bool Get(string path, Node file, int px, Action<Pic> done, Action nothing = null)
     {
         var ext = file is { IsDir: false } ? (ExtTable.Name(file.Ext) ?? "").ToLowerInvariant() : null;
         bool picture = ext != null && file.Size > 0 && Worth(ext);
@@ -87,8 +97,8 @@ public static class Thumbs
         if (Cache.TryGetValue(key, out var hit)) { done(hit); return true; }
         if (Environment.TickCount64 - _noneSince > 600_000) { None.Clear(); _noneSince = Environment.TickCount64; }
         if (None.Contains(key)) return false;
-        if (Waiting.TryGetValue(key, out var same)) { same.Done.Add(done); if (Queue.Remove(same)) Queue.AddFirst(same); return true; }   // still wanted: urgent again
-        var job = new Job { Key = key, Path = path, Ext = ext, Size = file?.Size ?? 0, Item = ext == null, Picture = picture, Px = px }; job.Done.Add(done);
+        if (Waiting.TryGetValue(key, out var same)) { same.Done.Add(done); if (nothing != null) same.Nothing.Add(nothing); if (Queue.Remove(same)) Queue.AddFirst(same); return true; }   // still wanted: urgent again
+        var job = new Job { Key = key, Path = path, Ext = ext, Size = file?.Size ?? 0, Item = ext == null, Picture = picture, Px = px }; job.Done.Add(done); if (nothing != null) job.Nothing.Add(nothing);
         Waiting[key] = job; Queue.AddFirst(job);
         while (Queue.Count > MaxQueue) Drop(Queue.Last.Value);
         Next();
@@ -112,13 +122,14 @@ public static class Thumbs
             foreach (var d in j.Done) try { d(p); } catch (Exception e) { App.LogError(e); }
         }
         if (p == null && j.Px > Small) foreach (var d in j.Done) d(null);   // the preview panel waits for an answer
+        if (p == null) foreach (var n in j.Nothing) n();
         Next();
     }
 
     static async Task<Pic> Load(Job j)
     {
 #if LOCAL_TESTS
-        if (TestWait != null) { await TestWait(j.Path); return null; }   // only the order counts, macOS isn't asked
+        if (TestWait != null) { await TestWait(j.Path); return TestIcon?.Invoke(j.Path) is { } own ? new Pic(own, true) : null; }   // macOS isn't asked
         if (TestIcon != null && !OperatingSystem.IsMacOS() && !(j.Picture && Direct(j.Ext))) return TestIcon(j.Item ? j.Path : j.Ext) is { } t ? new Pic(t, true) : null;
 #endif
         // no answer (a server that is gone): treated like a file that isn't here

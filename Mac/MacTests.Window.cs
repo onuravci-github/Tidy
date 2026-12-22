@@ -195,7 +195,7 @@ static partial class MacTests
         if (!AppPaths.IsOverride) { Console.WriteLine("FAIL  set CREAPS_DATA_DIR: this test writes settings"); return 1; }
         Directory.CreateDirectory(dir);
         new Settings { Width = 1200, Height = 740, TrayHintShown = true, CheckForUpdatesAutomatically = false, QuickKey = "", Language = Loc.Lang, Version = 2 }.Save();
-        new Thread(() => { Thread.Sleep(215_000); Console.WriteLine("FAIL  timed out"); Environment.Exit(1); }) { IsBackground = true }.Start();
+        new Thread(() => { Thread.Sleep(280_000); Console.WriteLine("FAIL  timed out"); Environment.Exit(1); }) { IsBackground = true }.Start();
         Program.Build().AfterSetup(_ => DispatcherTimer.RunOnce(async () =>
         {
             try { await WindowSteps(App.Main, dir); } catch (Exception e) { Check("no exception", false, e); }
@@ -237,7 +237,9 @@ static partial class MacTests
             {
                 w.WindowState = WindowState.FullScreen; await Wait(4); await Picture("full-screen");
                 if (w.WindowState == WindowState.FullScreen) Check("full screen: the logo is at the edge", Place(logo, w).X == 7, Place(logo, w).X); else Console.WriteLine("NOTE  this machine has no full screen");
-                w.WindowState = WindowState.Normal; await Wait(4);
+                w.WindowState = WindowState.Normal;
+                // a slow Mac needs long for the way back, and until then macOS takes every click itself
+                var way = System.Diagnostics.Stopwatch.StartNew(); while (way.Elapsed.TotalSeconds < 60 && w.ClientSize.Width > 1200) await Wait(0.5); await Wait(4); Console.WriteLine($"      back from full screen after {way.Elapsed.TotalSeconds:0} s, {w.ClientSize}");
             }
             Console.WriteLine("window buttons"); var (x, y, _) = MacNative.WindowButtonPlace(w, Mid(home)); Check(when + ": window buttons in the middle of the bar", Math.Abs(y - MainWindow.TitleBar / 2) <= 1.5 && x is > 20 and < 40, $"{x:0.0},{y:0.0}");
             foreach (var (name, c) in new (string, Control)[] { ("Home", home), ("settings", set), ("search", box) }) { var hit = MacNative.WindowButtonPlace(w, Mid(c)).hit; Check($"{when}: {name} can be reached", hit?.StartsWith("Avn") == true, hit); }

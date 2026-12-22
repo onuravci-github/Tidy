@@ -1,4 +1,6 @@
-# Builds the Mac version on a real Mac, tests it there and keeps the packages. Started by hand (or by pushing the mac branch).
+# Builds the Mac version on real Macs, tests it there and keeps the packages. Started by hand (or by pushing the mac branch).
+# The Intel Mac does the whole job and packs both kinds; Apple Silicon tests as well, but those machines can be scarce,
+# so nothing waits for them.
 name: Mac
 on:
   workflow_dispatch:
@@ -8,7 +10,11 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -24,25 +30,26 @@ jobs:
           ./test-app/Tidy --makedemo=$TIDY_DEMO && ./test-app/Tidy --shots=$RUNNER_TEMP/shots
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pictures, path: "${{ runner.temp }}/shots" }
+        with: { name: "pictures-${{ matrix.os }}", path: "${{ runner.temp }}/shots" }
   package:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - run: bash Mac/package.sh "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        with: { name: Tidy-Mac, path: "${{ runner.temp }}/out" }
       - name: The packed app opens and stays open
         run: |
-          mkdir -p ~/Applications "$RUNNER_TEMP/x" && ditto -x -k "$RUNNER_TEMP"/out/Tidy-*-arm64.zip ~/Applications
+          arch=$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)
+          mkdir -p ~/Applications "$RUNNER_TEMP/x" && ditto -x -k "$RUNNER_TEMP"/out/Tidy-*-$arch.zip ~/Applications
           open ~/Applications/Tidy.app && sleep 25
-          pgrep -fl Tidy.app/Contents/MacOS/Tidy
           screencapture -x "$RUNNER_TEMP/x/desktop.png" || true
           cat ~/Library/Application\ Support/Creaps/Tidy/error.log 2>/dev/null || echo "no errors logged"
+          pgrep -fl Tidy.app/Contents/MacOS/Tidy
           ps -o rss=,command= -p $(pgrep -f Tidy.app/Contents/MacOS/Tidy | head -1)
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: desktop, path: "${{ runner.temp }}/x" }
-      - uses: actions/upload-artifact@v4
-        with: { name: Tidy-Mac, path: "${{ runner.temp }}/out" }

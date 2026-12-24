@@ -78,7 +78,7 @@ public sealed partial class QuickWindow : Window
             Child = Ui.Grid("*", "*,Auto,Auto,Auto", (_results, 0, 0), (_chips, 0, 1), (_boxBorder, 0, 2), (_pinArea, 0, 3)),
         };
         Content = _root = new Panel { Background = Brushes.Transparent, Children = { _panel } };
-        PaintChips();
+        PaintChips(); _info.MaxWidth = 340;   // a long name in a message must not take the room for typing
 
         // ---- typing, keys, pointer
         _box.TextChanged += (_, _) => { _walking = false; _timer.Stop(); _timer.Start(); };

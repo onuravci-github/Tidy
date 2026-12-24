@@ -66,6 +66,9 @@ static partial class MacTests
         var pdf = Path.Combine(home, "Documents", "rapor-son.pdf"); var n = Scanner.FindPath(root, pdf); Check("find by path and back", n?.FullPath == pdf, n?.FullPath); Check("a cloud-only film is not a small file", new DirEntry("Film.mov", false, false, 0, 0, 5L << 30).OwnLength == 5L << 30); Check("small files grouped", root.Files > 60 && Scanner.Walk(root).Any(x => x.IsSmall && x.Files == 60));
         var ix = new SearchIndex(); ix.Build(new[] { root }); int Hits(string q) { ix.Query(SearchQuery.Parse(q), 50, out int t); return t; }
         Check("search: accents don't matter", Hits("istanbul") == 2 && Hits("dogum gunu") == 1, Hits("istanbul")); Check("search: type, size, folder path", Hits("type:video") == 3 && Hits(">30mb type:video") == 2 && Hits("documents/rapor") == 1, $"{Hits("type:video")} {Hits(">30mb type:video")} {Hits("documents/rapor")}"); Check("search: typo", Hits("piyanp") >= 0);
+        List<string> Programs(string q) => ix.QueryQuick(SearchQuery.Parse(q), 44, out _).Select(h => h.Node.Name).ToList();
+        Check("search: apps and installers by their ending", Programs("type:program").ToHashSet().SetEquals(new[] { "Blender.app", "Kurulum.dmg" }) && Programs(".app").SequenceEqual(new[] { "Blender.app" }) && Programs(".dmg").SequenceEqual(new[] { "Kurulum.dmg" }) && Programs("dmg")[0] == "Kurulum.dmg", string.Join(" | ", Programs("type:program")));
+        Check("search: the app is among the first, also by its full name", Programs("blender").Take(2).Contains("Blender.app") && Programs("blender.app")[0] == "Blender.app", string.Join(" | ", Programs("blender")));
         double area = 0; TreemapCore.Layout(root, new Rect(0, 0, 400, 300), (_, r) => area += r.Width * r.Height); Check("map fills its area", Math.Abs(area - 120000) < 500, area);
 
         // clean-up: only what is allowed, only what is old

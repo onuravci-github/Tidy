@@ -17,7 +17,8 @@ her zaman önce soran, yaptığını geri alabilen bakım araçları.
   taşıma, açma, gezginde gösterme. Silme arka planda sürer: bu sırada gezinmeye ve yeni silme komutları vermeye devam edebilirsin.
 - **Anında arama** – bütün disklerde yazdıkça ada göre arama: `*.psd`, `>500mb`, `tür:video`, `in:Projeler`,
   `rapor -eski`, yazım hatasına dayanıklı eşleşme. Diskteki değişiklikler canlı izlenir.
-- **Hızlı arama (Alt+S)** – her yerden açılan küçük arama çubuğu; yüklü uygulamaları da bulur ve açar.
+- **Hızlı arama (Alt+S)** – her yerden açılan küçük arama çubuğu; yüklü uygulamaları ve disklerindeki
+  her .exe'yi de bulur ve açar. Kutunun altına 24 uygulamaya kadar sabitleyebilirsin.
 - **Bakım araçları** – her değişiklik önce sorulur ve *Geçmiş*'e yazılır:
   - *Temizlik*: geçici dosyalar, tarayıcı önbellekleri, çökme dökümleri, güncelleme artıkları – yalnız güvenli kategoriler.
   - *Başlangıç*: Windows'la açılan program, hizmet ve görevleri gör, kapat (silinmez, her zaman geri alınır).

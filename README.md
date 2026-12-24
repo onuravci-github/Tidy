@@ -17,7 +17,8 @@ maintenance tools that always ask first and can undo what they change.
   right from the list. Deleting runs in the background: you can keep browsing and queue more deletions while it works.
 - **Instant search** – search all disks by name as you type: `*.psd`, `>500mb`, `type:video`, `in:Projects`,
   `report -old`, typo-tolerant matching. Changes on disk are picked up live.
-- **Quick search (Alt+S)** – a small search bar you can open from anywhere; it also finds and launches installed apps.
+- **Quick search (Alt+S)** – a small search bar you can open from anywhere; it also finds and launches installed apps and
+  any .exe on your disks. Pin up to 24 apps under the box.
 - **Care tools** – every change is asked first and recorded in *History*:
   - *Cleanup*: temporary files, browser caches, crash dumps, update leftovers – only safe categories.
   - *Startup*: see and switch off programs, services and tasks that start with Windows (never deleted, always undoable).

@@ -202,8 +202,8 @@ public sealed class Scanner
     public static bool IsNoiseName(string name) =>
         NoiseNames.Contains(name) || name.StartsWith('$') || (name.Length > 1 && name[0] == '.');
 
-    // small files kept one by one everywhere (even in noise folders): shortcuts
-    static readonly HashSet<string> AlwaysKeep = new(StringComparer.OrdinalIgnoreCase) { "lnk", "url", "appref-ms", "website" };
+    // small files kept one by one everywhere (even in noise folders): shortcuts and programs (many small ones live in AppData)
+    static readonly HashSet<string> AlwaysKeep = new(StringComparer.OrdinalIgnoreCase) { "lnk", "url", "appref-ms", "website", "exe", "msi" };
     // small files kept one by one outside noise folders: the documents and code people search for
     static readonly HashSet<string> KeepOutsideNoise = new(StringComparer.OrdinalIgnoreCase)
     {

@@ -14,14 +14,15 @@ public sealed partial class QuickWindow
 {
     // ---------- type chips ----------
 
-    /// <summary>A kind (images, folders…) or one ending (png). It filters without changing the typed words.</summary>
+    /// <summary>A kind (images, folders…) or certain endings (png). It filters without changing the typed words.</summary>
     sealed record TypeChip(string LabelKey, string Glyph, Kind Kind, string Ext = null);
     static readonly TypeChip[] TypeChips =
     {
         new("qs.type.image", "\uEB9F", Kind.Image), new("qs.type.video", "\uE714", Kind.Video), new("qs.type.doc", "\uE8A5", Kind.Document),
         new("qs.type.audio", "\uE8D6", Kind.Audio), new("qs.type.png", null, Kind.All, "png"), new("qs.type.folder", "\uE8B7", Kind.Folder),
+        new("qs.type.program", "\uE71D", Kind.Program, Kinds.ProgramChip),
     };
-    readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(2, 0, 0, 8), HorizontalAlignment = HorizontalAlignment.Left };
+    readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(Pad, 10), HorizontalAlignment = HorizontalAlignment.Left };
     readonly List<(Border b, GlyphIcon glyph, TextBlock label, TypeChip chip)> _chipViews = new();
     TypeChip _chip;   // the lit one, null: none
 
@@ -30,7 +31,7 @@ public sealed partial class QuickWindow
         var glyph = Ui.Icon(c.Glyph, 12, "AccentHover"); glyph.IsVisible = false; glyph.Margin = new Thickness(0, 0, 6, 0);
         var label = Ui.Text(Loc.T(c.LabelKey), 12, "TextDim");
         var b = new Border { Height = 28, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Padding = new Thickness(12, 0), Child = Ui.Row(0, glyph, label) };
-        Ui.Tip(b, Loc.T("qs.type.tip")); _chipViews.Add((b, glyph, label, c));
+        Ui.Tip(b, (c.Kind == Kind.Program ? Loc.T("qs.type.program.tip") + "\n" : "") + Loc.T("qs.type.tip")); _chipViews.Add((b, glyph, label, c));
         b.PointerEntered += (_, _) => PaintChips(); b.PointerExited += (_, _) => PaintChips();
         b.Tapped += (_, _) => { SetChip(_chip == c ? null : c); _box.Focus(); };   // the lit one again: no filter
         return b;
@@ -41,7 +42,7 @@ public sealed partial class QuickWindow
         foreach (var (b, glyph, label, c) in _chipViews)
         {
             bool on = c == _chip, hover = b.IsPointerOver;
-            b.Background = Ui.Res(on ? "AccentSoft" : hover ? "Bg3" : "Bg1"); b.BorderBrush = Ui.Res(on ? "Accent" : "Bg4");
+            b.Background = Ui.Res(on ? "AccentSoft" : hover ? "Bg3" : "Bg2"); b.BorderBrush = Ui.Res(on ? "Accent" : "Bg3");
             label.Foreground = Ui.Res(on || hover ? "Text" : "TextDim"); glyph.IsVisible = on && c.Glyph != null;
         }
     }
@@ -50,7 +51,7 @@ public sealed partial class QuickWindow
 
     // ---------- results ----------
 
-    static TextBlock Caption(string t) => Ui.Text(t, 12, "TextFaint", FontWeight.SemiBold, new Thickness(16, 8, 16, 6));
+    static TextBlock Caption(string t) => Ui.Text(t, 12, "TextFaint", FontWeight.SemiBold, new Thickness(Pad + 2, 10, Pad + 2, 6));
 
     /// <summary>The picture of a file, the icon of an app, or until then the drawn icon of its kind.</summary>
     static Panel IconBox(HitRow r, double size, double glyphSize)

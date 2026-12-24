@@ -245,6 +245,9 @@ public static class AppIndex
         var raw = text.Trim().Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
         var excl = raw.Where(t => t.Length > 1 && t[0] == '-').Select(t => Fold.Str(t[1..]).Trim()).Where(t => t.Length > 0).ToList();
         var q = Fold.Str(string.Join(' ', raw.Where(t => t[0] != '-'))).Trim();
+        // "chrome.exe": the app that is this file. Not just any app with that word in its name: "setup.exe" is not "Inno Setup"
+        bool file = q.Length > 4 && q.EndsWith(".exe", StringComparison.Ordinal);
+        if (file) q = q[..^4];
         var toks = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (toks.Length == 0) return new();
         var apps = _apps; // if refreshed in the background, both loops still see the same list
@@ -253,6 +256,7 @@ public static class AppIndex
         foreach (var a in apps)
         {
             if (excl.Any(x => a.Folded.Contains(x, StringComparison.Ordinal))) continue;
+            if (file && a.Folded != q && a.Alt != q && (a.ExePath == null || Fold.Str(Path.GetFileNameWithoutExtension(a.ExePath)) != q)) continue;
             int score = 0, firstPos = -1, firstLen = 0;
             bool ok = true, strong = true;
             for (int i = 0; i < toks.Length; i++)

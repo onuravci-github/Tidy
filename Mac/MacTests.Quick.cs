@@ -36,7 +36,8 @@ static partial class MacTests
         if (string.IsNullOrEmpty(name)) return null;
         var n = Path.GetFileNameWithoutExtension(name); n = n.Length > 0 ? n : name; uint hue = 7; foreach (var ch in n) hue = hue * 31 + ch;
         using var s = SKSurface.Create(new SKImageInfo(256, 256)); using var p = new SKPaint { IsAntialias = true, Color = SKColor.FromHsv(hue % 360, 60, 90) }; s.Canvas.DrawRoundRect(24, 24, 208, 208, 46, 46, p);
-        p.Color = SKColors.White; using var f = new SKFont(SKTypeface.Default, 120); s.Canvas.DrawText(n[..1].ToUpperInvariant(), 128, 170, SKTextAlign.Center, f, p);
+        if (n == "Blackboard") { s.Canvas.Clear(); p.Color = new SKColor(0xFF101114); s.Canvas.DrawCircle(128, 128, 80, p); }   // dark, with a wide empty edge
+        p.Color = n == "Blackboard" ? new SKColor(0xFF101114) : SKColors.White; using var f = new SKFont(SKTypeface.Default, 120); s.Canvas.DrawText(n[..1].ToUpperInvariant(), 128, 170, SKTextAlign.Center, f, p);
         using var i = s.Snapshot(); using var d = i.Encode(SKEncodedImageFormat.Png, 90); return new Bitmap(new MemoryStream(d.ToArray()));
     }
 
@@ -124,7 +125,13 @@ static partial class MacTests
         var doc = Path.Combine(home, "Documents", "rapor-son.pdf"); Drop(doc); Drop(doc); Check("pinned apps: a dropped file, not twice", w.Pins.Count == 4 && w.Pins.Contains(doc), w.Pins.Count);
         w.Pins.Add(Sys + "TextEdit.app"); w.Pins.Add(Sys + "Notes.app"); q.Close(); Open(); Type("tatil"); shot("10j-quick-column", q);
         q.Height = 560; Pump(0.4); shot("10l-quick-low-screen", q); Check("quick search: on a low screen the list gives way", q.GetVisualDescendants().OfType<ScrollViewer>().First(v => v.Content is StackPanel { Children.Count: > 3 }).Bounds.Height is > 40 and < 270);
-        for (int i = 0; i < 6; i++) w.Pins.Add("/Applications/x" + i + ".app"); w.Pins.RemoveRange(8, w.Pins.Count - 8); Drop(Path.Combine(home, "Documents", "Notlar.txt")); Check("pinned apps: only eight", w.Pins.Count == 8);
+        w.Pins.Add("/Applications/Blackboard.app"); for (int i = 0; w.Pins.Count < PinGrid.Max - 1; i++) w.Pins.Add("/Applications/" + (char)('b' + i) + "x.app");
+        Drop(Path.Combine(home, "Documents", "Notlar.txt")); Check("pinned apps: twenty-four fit", w.Pins.Count == 24, w.Pins.Count); Drop(Path.Combine(home, "Documents", "Bütçe 2026.xlsx")); Check("pinned apps: not one more, and it says so", w.Pins.Count == 24 && q.InfoForTest == Loc.F("qs.pin.full", 24), q.InfoForTest); q.Close();
+        Open(); var full = q.BoxForTest; shot("10o-quick-full", q); Type("tatil"); shot("10p-quick-full-results", q); Check("pinned apps: the box doesn't move when results come", full == q.BoxForTest);
+        tiles = q.GetVisualDescendants().OfType<Border>().Where(b => b.Tag is string).ToList(); var last = w.Pins[23]; Check("pinned apps: two rows of twelve inside the window", tiles.Count == 24 && Mid(tiles[12]).Y > Mid(tiles[11]).Y && Mid(tiles[11]).X < q.Width - 20 && Mid(tiles[23]).Y < q.Height - 20, $"{Mid(tiles[11])} {Mid(tiles[23])}");
+        q.MouseMove(Mid(tiles[23])); q.MouseDown(Mid(tiles[23]), MouseButton.Left); q.MouseMove(Mid(tiles[14])); q.MouseMove(Mid(tiles[1])); q.MouseUp(Mid(tiles[1]), MouseButton.Left); Pump(0.3); Check("pinned apps: dragging from one row to the other", w.Pins[2] == last && w.Pins.Count == 24, w.Pins.IndexOf(last));
+        Type(""); q.GetVisualDescendants().OfType<TextBox>().First().Text = ""; q.ChipForTest(6); Pump(0.7); Check("quick search: the Apps chip", q.ShownForTest.Any(r => r.Node?.Name == "Blender.app") && q.ShownForTest.Any(r => r.Node?.Name == "Kurulum.dmg") && q.ShownForTest.All(r => Kinds.ProgramChip.Split(',').Any(e => r.Node.Name.EndsWith("." + e))), string.Join(", ", q.ShownForTest.Select(r => r.Name))); shot("10q-quick-apps-chip", q);
+        q.KeyTextInput("cal"); Pump(0.7); Check("quick search: the Apps chip with a word shows apps", q.ShownForTest.Any(r => r.App != null)); q.ChipForTest(-1); q.GetVisualDescendants().OfType<TextBox>().First().Text = "Calculator.app"; Pump(0.7); Check("quick search: the full name of an app", q.CurrentForTest?.App?.Path.EndsWith("Calculator.app") == true, q.CurrentForTest?.Name);
         q.Close(); w.Pins.Clear(); Open(); Type("zzqxw"); shot("10k-quick-none", q); q.Close(); w.ClearHistory(); Pump(0.2); QuickWindow.DraftForTest = "";
         // closed with the red button: the pictures are given up after a while, and are there again when the window is
         w.SearchFor("tatil"); List<HitRow> Hits() => w.GetVisualDescendants().OfType<ListBox>().SelectMany(b => b.GetRealizedContainers()).Select(c => c.DataContext).OfType<HitRow>().ToList(); Pump(1.5); Pump(20, () => Hits().Count(r => r.Thumb != null) >= 4); int had = Hits().Count(r => r.Thumb != null), kept = Thumbs.Cached; var rows = Hits();

@@ -12,8 +12,8 @@ namespace Tidy;
 
 /// <summary>
 /// Small quick-search window similar to Windows search: opened by a global hotkey (e.g. Alt+S) at the bottom of the screen,
-/// just above the taskbar. The box is at the bottom; above it the "Best matches" cards, and above those the list of
-/// other results. Single click / Enter opens · Ctrl+Enter shows in folder · Tab shows all results · Esc / losing focus closes.
+/// just above the taskbar. One panel: the box, under it the pinned apps, above it the type chips, then apps, the
+/// "Best matches" cards and the list of other results. Single click / Enter opens · Ctrl+Enter shows in folder · Tab shows all results · Esc / losing focus closes.
 /// Right-click: Open, Show in Explorer, Copy path, Properties, Show in disk map, Scan for viruses.
 /// </summary>
 public sealed class QuickSearchWindow : Window
@@ -30,12 +30,13 @@ public sealed class QuickSearchWindow : Window
     public Action<string> RememberQuery;       // remember the typed search
     public Action ClearHistory;                // clear recent searches and recently opened items
     public Action<AppEntry, string, int> LaunchApp;  // (app, query, mode) 0: open or switch to the open window · 1: new window · 2: as administrator
-    public Func<List<string>> Pins;            // pinned apps beside the box: "app:<id>" keys or file paths (.exe, .lnk…), in order
+    public Func<List<string>> Pins;            // pinned apps under the box: "app:<id>" keys or file paths (.exe, .lnk…), in order
     public Action PinsChanged;                 // save the pinned list
     public Action ConfirmShown;                // test hook: the risky-command confirmation is about to open
     public bool StayOpen;                      // test screenshots: losing focus does not close it
 
     const int TileCount = 4, RowCount = 6, AppMax = 5;
+    const double RowHeight = 46;
     const int MoreRows = 40;   // a typed search lists this many in the scrollable "other results" (6 visible at once)
     readonly TextBox _box;
     readonly TextBlock _hint;
@@ -43,23 +44,24 @@ public sealed class QuickSearchWindow : Window
     readonly StackPanel _rows = new();
     readonly ScrollViewer _rowsScroll;
     readonly TextBlock _tilesTitle, _rowsTitle, _info;
-    readonly Border _results;
+    readonly StackPanel _results = new() { Visibility = Visibility.Collapsed };
     readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(35) };
     // kind: 0 list row · 1 file card · 2 app/setting chip
     readonly List<(FrameworkElement el, HitRow row, int kind)> _items = new();
-    readonly WrapPanel _apps = new() { Margin = new Thickness(10, 0, 4, 4) };
+    readonly WrapPanel _apps = new() { Margin = new Thickness(Pad, 0, Pad - 6, 4) };
     readonly TextBlock _appsTitle;
     int _sel = -1, _seq;
     bool _menuOpen;
     string _draft = "";                        // unfinished search left when the window was closed
     /// <summary>The unfinished search, kept by the main window when this window is closed to save memory.</summary>
     public string Draft { get => _draft; set => _draft = value ?? ""; }
-    readonly WrapPanel _recentChips = new() { Margin = new Thickness(12, 0, 12, 4) };
+    readonly WrapPanel _recentChips = new() { Margin = new Thickness(Pad - 4, 0, Pad - 4, 0) };
     FrameworkElement _recentTitle;
-    const int PinMax = 8, PinRow = 3;          // pinned squares: up to 3 in a row right of the box, the rest in a column going up the right edge
-    readonly StackPanel _pinH = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-    readonly StackPanel _pinV = new() { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Right };
-    readonly TextBlock _keys;
+    // pinned apps: rows of black tiles under the box, the same height whatever is typed, so the box never moves
+    readonly WrapPanel _pins = new() { Width = PinGrid.Columns * PinGrid.Pitch, HorizontalAlignment = HorizontalAlignment.Left };
+    readonly Border _pinMark = new() { Width = 3, Height = PinGrid.Tile, CornerRadius = new CornerRadius(1.5), Background = B("AccentHover"), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+    readonly Grid _pinArea;
+    readonly Grid _all;
     readonly Border _boxBorder;
     bool _dropped;                             // a file was dropped while the button was held in another window
     readonly DispatcherTimer _holdTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
@@ -74,8 +76,10 @@ public sealed class QuickSearchWindow : Window
         new("qs.type.audio", "\uE8D6", Kind.Audio, null, "audio", "ses"),
         new("qs.type.png", null, Kind.All, "png", "png", "png"),
         new("qs.type.folder", "\uE8B7", Kind.Folder, null, "folder", "klasör"),
+        new("qs.type.program", "\uE756", Kind.Program, Kinds.ProgramChip, "program", "program"),
     };
-    readonly StackPanel _typeChips = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 8), HorizontalAlignment = HorizontalAlignment.Left };
+    readonly StackPanel _typeChips = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(Pad, 10, Pad, 10), HorizontalAlignment = HorizontalAlignment.Left };
+    const double Pad = 13;                     // from the panel's edge to its content
     TypeChip _chip;                            // the lit chip (null: none); reset when the window closes
     readonly List<(Border b, TextBlock glyph, TextBlock label, TypeChip chip)> _chipViews = new();
 
@@ -83,7 +87,12 @@ public sealed class QuickSearchWindow : Window
     static readonly Brush HlFg = Freeze(new SolidColorBrush(Color.FromRgb(0xB8, 0xAE, 0xFF)));
     static readonly Brush HlBg = Freeze(new SolidColorBrush(Color.FromRgb(0x2A, 0x25, 0x52)));
     static Brush Freeze(SolidColorBrush b) { b.Freeze(); return b; }
-    static readonly Brush PinHover = Freeze(new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)));
+    // the tiles of the pinned apps: nearly black, a little lighter at the top
+    static readonly Brush TileBg = TileBrush(0x17, 0x19, 0x1F, 0x07, 0x08, 0x0A), TileHover = TileBrush(0x2B, 0x2F, 0x39, 0x14, 0x16, 0x1B);
+    static Brush TileBrush(byte r, byte g, byte b, byte r2, byte g2, byte b2)
+    {
+        var l = new LinearGradientBrush(Color.FromRgb(r, g, b), Color.FromRgb(r2, g2, b2), 90); l.Freeze(); return l;
+    }
 
     public QuickSearchWindow()
     {
@@ -106,13 +115,12 @@ public sealed class QuickSearchWindow : Window
         _rowsTitle = Caption(Loc.T("qs.other"));
         _tilesTitle = Caption(Loc.T("qs.best"));
         _appsTitle = Caption(Loc.T("qs.apps"));
-        _info = new TextBlock { Foreground = B("TextFaint"), FontSize = 11.5, Margin = new Thickness(16, 4, 16, 10), TextTrimming = TextTrimming.CharacterEllipsis };
-        _tiles.Margin = new Thickness(10, 0, 4, 4);
-        var resPanel = new StackPanel();
+        _tiles.Margin = new Thickness(Pad, 0, Pad - 6, 4);
+        var resPanel = _results;
         // "Recent searches" header + "Clear history" at the top right
         var head = new Grid();
         head.Children.Add(Caption(Loc.T("qs.recent.searches")));
-        var clear = new TextBlock { Text = Loc.T("qs.clear"), Foreground = B("TextDim"), FontSize = 11.5, Margin = new Thickness(16, 8, 16, 6), HorizontalAlignment = HorizontalAlignment.Right, Cursor = Cursors.Hand, ToolTip = Loc.T("qs.clear.tip") };
+        var clear = new TextBlock { Text = Loc.T("qs.clear"), Foreground = B("TextDim"), FontSize = 11.5, Margin = new Thickness(Pad + 2, 10, Pad + 2, 6), HorizontalAlignment = HorizontalAlignment.Right, Cursor = Cursors.Hand, ToolTip = Loc.T("qs.clear.tip") };
         clear.MouseEnter += (s, e) => { clear.Foreground = B("Danger"); clear.TextDecorations = TextDecorations.Underline; };
         clear.MouseLeave += (s, e) => { clear.Foreground = B("TextDim"); clear.TextDecorations = null; };
         clear.MouseLeftButtonUp += (s, e) => { _draft = ""; ClearHistory?.Invoke(); RunQuery(); _box.Focus(); };
@@ -121,53 +129,41 @@ public sealed class QuickSearchWindow : Window
         resPanel.Children.Add(_recentTitle);
         resPanel.Children.Add(_recentChips);
         resPanel.Children.Add(_rowsTitle);
-        _rowsScroll = new ScrollViewer { Content = _rows, MaxHeight = 46 * RowCount, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        _rowsScroll = new ScrollViewer { Content = _rows, MaxHeight = RowHeight * RowCount, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         resPanel.Children.Add(_rowsScroll);
         resPanel.Children.Add(_tilesTitle);
         resPanel.Children.Add(_tiles);
         resPanel.Children.Add(_appsTitle);
         resPanel.Children.Add(_apps);
-        resPanel.Children.Add(_info);
-        _results = new Border
-        {
-            Background = B("Bg1"), CornerRadius = new CornerRadius(12), BorderBrush = B("Bg4"), BorderThickness = new Thickness(1),
-            Child = resPanel, Margin = new Thickness(0, 0, 0, 8), VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed, Padding = new Thickness(0, 4, 0, 0),
-        };
+        resPanel.Children.Add(new Border { Height = 1, Background = B("Bg3"), Margin = new Thickness(0, 8, 0, 0) });
 
-        // --- search box (at the bottom) ---
+        // --- search box ---
         _box = new TextBox { Style = (Style)Application.Current.FindResource("PlainTextBox"), FontSize = 16, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         _hint = new TextBlock { Text = Loc.T("qs.hint"), Foreground = B("TextFaint"), FontSize = 16, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Margin = new Thickness(2, 0, 0, 0) };
-        var icon = new TextBlock { Text = "\uE721", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 16, Foreground = B("AccentHover"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 12, 0) };
-        var keys = _keys = new TextBlock { Text = Loc.T("qs.keys"), Foreground = B("TextFaint"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-        var boxGrid = new Grid { Height = 54 };
+        var icon = new TextBlock { Text = "\uE721", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 16, Foreground = B("AccentHover"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 12, 0) };
+        // at its right end: the keys while it is empty, then what was found
+        _info = new TextBlock { Text = Loc.T("qs.keys"), Foreground = B("TextFaint"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0), MaxWidth = 340, TextTrimming = TextTrimming.CharacterEllipsis };
+        var boxGrid = new Grid { Height = 50 };
         boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         boxGrid.Children.Add(icon);
         Grid.SetColumn(_hint, 1); boxGrid.Children.Add(_hint);
         Grid.SetColumn(_box, 1); boxGrid.Children.Add(_box);
-        Grid.SetColumn(keys, 2); boxGrid.Children.Add(keys);
-        // type chips under the text: one click adds "type:…" so nobody has to type it
-        var boxBorder = _boxBorder = new Border { Background = B("Bg2"), CornerRadius = new CornerRadius(12), BorderBrush = B("Accent"), BorderThickness = new Thickness(1.5), Child = boxGrid };
-        // type chips: a slim row right above the box (Images · Videos · … · Folders)
+        Grid.SetColumn(_info, 2); boxGrid.Children.Add(_info);
+        _boxBorder = new Border { Background = B("Bg2"), CornerRadius = new CornerRadius(10), BorderBrush = B("Accent"), BorderThickness = new Thickness(1.5), Margin = new Thickness(Pad, 0, Pad, 0), Child = boxGrid };
+        // type chips: a slim row right above the box (Images · Videos · … · Programs)
         foreach (var c in TypeChips) _typeChips.Children.Add(MakeTypeChip(c));
-        // results + box on the left; pinned apps as a vertical column of squares on the right (a minimal start menu)
-        var boxRow = new Grid();
-        boxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        boxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        boxRow.Children.Add(boxBorder);
-        Grid.SetColumn(_pinH, 1); boxRow.Children.Add(_pinH);
-        var stack = new Grid { Margin = new Thickness(14) };
-        stack.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        stack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        // Results and chips are one cell, and the pinned column stands beside it, continuing straight up from the box row.
-        // As two rows with the column across both, WPF gave half of the column's height to the chip row: a gap that grew with every pin.
-        stack.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Children = { _results, _typeChips } });
-        Grid.SetColumn(_pinV, 1); stack.Children.Add(_pinV);
-        Grid.SetRow(boxRow, 1); Grid.SetColumnSpan(boxRow, 2); stack.Children.Add(boxRow);
-        stack.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.55, Color = Colors.Black };
+        var marks = new Canvas { IsHitTestVisible = false }; marks.Children.Add(_pinMark);
+        _pinArea = new Grid { Margin = new Thickness(Pad, 12, 0, Pad - PinGrid.Gap), Background = Brushes.Transparent, Children = { _pins, marks } };
+        // one panel for everything; the shadow belongs to an empty twin behind it, so the text stays sharp and typing doesn't draw it again
+        var panel = new Border
+        {
+            Background = B("Bg1"), CornerRadius = new CornerRadius(14), BorderBrush = B("Bg4"), BorderThickness = new Thickness(1),
+            Child = new StackPanel { Children = { _results, _typeChips, _boxBorder, _pinArea } },
+        };
+        var shadow = new Border { Background = B("Bg1"), CornerRadius = new CornerRadius(14), Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.55, Color = Colors.Black } };
+        var stack = _all = new Grid { Margin = new Thickness(14), Children = { shadow, panel } };
         Content = stack;
 
         _box.TextChanged += (s, e) => { _hint.Visibility = _box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; _timer.Stop(); _timer.Start(); };
@@ -180,22 +176,23 @@ public sealed class QuickSearchWindow : Window
         PreviewDragOver += OnDragOver;
         PreviewDragEnter += OnDragOver;
         PreviewDrop += OnDrop;
+        PreviewDragLeave += (s, e) => _pinMark.Visibility = Visibility.Collapsed;
         SizeChanged += (s, e) => Place();
         PaintTypeChips();
     }
 
-    // ---------- type chips (Images · Videos · Documents · Audio · PNG · Folders) ----------
+    // ---------- type chips (Images · Videos · Documents · Audio · PNG · Folders · Programs) ----------
 
     FrameworkElement MakeTypeChip(TypeChip c)
     {
-        // text only, so all six fit beside the pinned apps; the glyph shows only on the lit chip
+        // text only; the glyph shows only on the lit chip
         var glyph = new TextBlock { Text = c.Glyph ?? "", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 6, 0), Visibility = Visibility.Collapsed };
         var label = new TextBlock { Text = Loc.T(c.LabelKey), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
         var b = new Border
         {
             Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 6, 0),
             Cursor = Cursors.Hand, Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { glyph, label } },
-            ToolTip = Loc.T("qs.type.tip"),
+            ToolTip = (c.Kind == Kind.Program ? Loc.T("qs.type.program.tip") + "\n" : "") + Loc.T("qs.type.tip"),
         };
         ToolTipService.SetInitialShowDelay(b, 500);
         b.MouseEnter += (s, e) => PaintTypeChips();
@@ -211,8 +208,8 @@ public sealed class QuickSearchWindow : Window
         foreach (var (b, glyph, label, c) in _chipViews)
         {
             bool sel = c == _chip, hover = b.IsMouseOver;
-            b.Background = sel ? B("AccentSoft") : hover ? B("Bg3") : B("Bg1");
-            b.BorderBrush = sel ? B("Accent") : B("Bg4");
+            b.Background = sel ? B("AccentSoft") : hover ? B("Bg3") : B("Bg2");
+            b.BorderBrush = sel ? B("Accent") : B("Bg3");
             label.Foreground = sel || hover ? B("Text") : B("TextDim");
             glyph.Foreground = B("AccentHover");
             glyph.Visibility = sel && c.Glyph != null ? Visibility.Visible : Visibility.Collapsed;
@@ -235,6 +232,11 @@ public sealed class QuickSearchWindow : Window
     }
 
 #if LOCAL_TESTS
+    internal static Rect? TestArea;   // tests: stand in for the screen; far outside the real one, so nothing pops up
+    internal IReadOnlyList<HitRow> TestShown => _items.Select(i => i.row).ToList();
+    internal HitRow TestCurrent => _sel >= 0 && _sel < _items.Count ? _items[_sel].row : null;
+    internal string TestInfo => _info.Text;
+    internal bool TestPin(string key, int at) => AddPin(key, at);
     internal void TestChip(int i) => SetChip(i < 0 ? null : TypeChips[i]);   // screenshot tests: light a chip
 #endif
 
@@ -246,7 +248,7 @@ public sealed class QuickSearchWindow : Window
         return q;
     }
 
-    TextBlock Caption(string t) => new() { Text = t, Foreground = B("TextFaint"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(16, 8, 16, 6) };
+    TextBlock Caption(string t) => new() { Text = t, Foreground = B("TextFaint"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(Pad + 2, 10, Pad + 2, 6) };
 
     // ---------- item views ----------
 
@@ -329,7 +331,7 @@ public sealed class QuickSearchWindow : Window
 
     FrameworkElement Row(HitRow r)
     {
-        var g = new Grid { Height = 46, Margin = new Thickness(10, 0, 12, 0) };
+        var g = new Grid { Height = RowHeight, Margin = new Thickness(10, 0, 12, 0) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -471,9 +473,14 @@ public sealed class QuickSearchWindow : Window
         if (_box.Text.Length == 0 && _draft.Length > 0) _box.Text = _draft;
         RenderPins();
         Place();
-        Activate();
-        TrayIcon.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle);
-        _box.Focus();
+#if LOCAL_TESTS
+        if (TestArea == null)   // a test must not take the keyboard away from whoever is working on this computer
+#endif
+        {
+            Activate();
+            TrayIcon.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+            _box.Focus();
+        }
         _box.SelectAll();
         RunQuery();
     }
@@ -494,9 +501,12 @@ public sealed class QuickSearchWindow : Window
         _chip = null; PaintTypeChips();   // the next search starts without a type filter
     }
 
-    /// <summary>Place it centred just above the taskbar, on the screen where the mouse cursor is.</summary>
-    void Place()
+    /// <summary>The usable part of the screen the mouse cursor is on.</summary>
+    Rect WorkArea()
     {
+#if LOCAL_TESTS
+        if (TestArea is Rect t) return t;
+#endif
         var wa = SystemParameters.WorkArea;
         try
         {
@@ -513,6 +523,23 @@ public sealed class QuickSearchWindow : Window
             }
         }
         catch { }
+        return wa;
+    }
+
+    /// <summary>On a low screen (a laptop at 150 %) the list of other results gets what the other parts leave.</summary>
+    void FitList()
+    {
+        double full = RowHeight * RowCount; _rowsScroll.MaxHeight = full;
+        if (_rowsScroll.Visibility != Visibility.Visible) return;
+        _all.Measure(new Size(Width, double.PositiveInfinity));
+        double over = _all.DesiredSize.Height - (WorkArea().Height - 12);
+        if (over > 0) _rowsScroll.MaxHeight = Math.Max(RowHeight, full - over);
+    }
+
+    /// <summary>Place it centred just above the taskbar, on the screen where the mouse cursor is.</summary>
+    void Place()
+    {
+        var wa = WorkArea();
         double h = ActualHeight > 0 ? ActualHeight : 90;
         Left = wa.Left + (wa.Width - Width) / 2;
         Top = wa.Bottom - h - 6;
@@ -556,7 +583,7 @@ public sealed class QuickSearchWindow : Window
             var kind = Kind.All;
             if (_chip != null && !SearchQuery.Parse(q).HasTypeFilter)
             {
-                if (_chip.Ext == null) kind = _chip.Kind;
+                if (_chip.Kind != Kind.All) kind = _chip.Kind;
                 else q = (q + " " + (Loc.IsTr ? "tür:" : "type:") + _chip.Ext).Trim();
             }
             HideNow(acted: true);
@@ -638,16 +665,16 @@ public sealed class QuickSearchWindow : Window
             });
             if (seq != _seq) return;
             Fill(rows.Where(r => r.App == null).Take(TileCount + RowCount).ToList(), rows.Where(r => r.App != null).Take(AppMax).ToList(),
-                Loc.T("qs.info.start"), true, false);
+                Loc.T("qs.keys"), true, false);
             return;
         }
         var idx = Index();
-        var (hits, total) = await Task.Run(() => { var r = idx.Query(q, TileCount + MoreRows, out int t, out _, out _); return (r, t); });
+        var (hits, total) = await Task.Run(() => { var r = idx.QueryQuick(q, TileCount + MoreRows, out int t); return (r, t); });
         if (seq != _seq) return;
         // apps and settings in a separate row (chips with small icons); files in the cards and the list
         var fav = Recent?.Invoke()?.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // a filtered search ("type:png") is about files: no apps (like the main window)
-        var apps = q.HasFilter ? new List<(AppEntry app, int pos, int len, bool strong)>() : AppIndex.Search(text, AppMax, fav);
+        // a filtered search ("type:png") is about files: no apps (like the main window), except with the Programs chip
+        var apps = q.HasFilter && _chip?.Kind != Kind.Program ? new List<(AppEntry app, int pos, int len, bool strong)>() : AppIndex.Search(text, AppMax, fav);
         var appRows = apps.Select(a => HitRow.FromApp(a.app, a.pos, a.len)).ToList();
         // Enter: a strongly matching app if there is one ("paint", "task manager"), otherwise the best file; weak hints
         // like "log" don't steal the Enter of someone searching for a file
@@ -719,8 +746,10 @@ public sealed class QuickSearchWindow : Window
         _tilesTitle.Text = recent ? Loc.T("qs.recent.files") : Loc.T("qs.best");
         _tilesTitle.Visibility = _tiles.Visibility = nt > 0 ? Visibility.Visible : Visibility.Collapsed;
         _rowsTitle.Visibility = _rowsScroll.Visibility = rest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _info.Text = info;
-        _results.Visibility = rows.Count > 0 || apps.Count > 0 || _box.Text.Length > 0 || _chip != null || _recentChips.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _info.Text = info; _info.Foreground = B("TextFaint");
+        // nothing to show: only the chips, the box and the pinned apps (the box says "Nothing found")
+        _results.Visibility = rows.Count > 0 || apps.Count > 0 || _recentChips.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FitList();
         // what Enter opens: a strongly matching app, otherwise the best file card, otherwise the first app
         _rowsScroll.ScrollToTop();   // a new search starts from the top of the list
         Select(appFirst && firstApp >= 0 ? firstApp : nt > 0 ? 0 : firstApp >= 0 ? firstApp : 0);
@@ -789,7 +818,7 @@ public sealed class QuickSearchWindow : Window
         return null;
     }
 
-    // ---------- pinned apps beside the box (a minimal start menu) ----------
+    // ---------- pinned apps under the box (a minimal start menu) ----------
 
     /// <summary>Turns a pinned key into something LaunchApp can open: an indexed app, or a file / shortcut / game exe.</summary>
     static AppEntry PinEntry(string key)
@@ -816,10 +845,9 @@ public sealed class QuickSearchWindow : Window
         var list = Pins?.Invoke();
         if (list == null || string.IsNullOrWhiteSpace(key)) return false;
         int old = list.FindIndex(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
-        if (old < 0 && list.Count >= PinMax)
+        if (old < 0 && list.Count >= PinGrid.Max)
         {
-            _info.Text = Loc.F("qs.pin.full", PinMax);
-            _results.Visibility = Visibility.Visible;
+            _info.Text = Loc.F("qs.pin.full", PinGrid.Max); _info.Foreground = B("Danger");
             return false;
         }
         if (old >= 0) { list.RemoveAt(old); if (at > old) at--; }
@@ -841,35 +869,36 @@ public sealed class QuickSearchWindow : Window
 
     void RenderPins()
     {
-        _pinH.Children.Clear(); _pinV.Children.Clear();
+        _pins.Children.Clear();
         var list = Pins?.Invoke() ?? new List<string>();
-        for (int i = 0; i < list.Count; i++)
-        {
-            var el = PinTile(list[i]);
-            if (i < PinRow) { el.Margin = new Thickness(8, 0, 0, 0); _pinH.Children.Add(el); }
-            else { el.Margin = new Thickness(10, 0, 0, 8); _pinV.Children.Insert(0, el); }   // the column continues upward from the row's last square
-        }
-        // with pins the box is narrower: the key hints move into the box's tooltip
-        _keys.Visibility = list.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
-        _boxBorder.ToolTip = list.Count > 0 ? _keys.Text : null;
+        foreach (var key in list) _pins.Children.Add(PinTile(key));
+        _pinArea.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _boxBorder.Margin = new Thickness(Pad, 0, Pad, list.Count > 0 ? 0 : Pad);
     }
 
     FrameworkElement PinTile(string key)
     {
         var a = PinEntry(key);
-        var img = new Image { Width = 42, Height = 42, Stretch = Stretch.Uniform,
-            // a soft shadow keeps light icons readable on any wallpaper
-            Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1.5, Opacity = 0.6, Color = Colors.Black } };
+        var img = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-        var glyph = new TextBlock { Text = "\uE71D", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 22, Foreground = B("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var glyph = new TextBlock { Text = "\uE71D", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 20, Foreground = B("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var g = new Grid();
         g.Children.Add(glyph); g.Children.Add(img);
-        void Set(Pic p) { img.Source = p.Image; glyph.Visibility = Visibility.Collapsed; }
-        var c = Thumbs.Cached(a.IconSource, 64, false);
+        void Set(Pic p)
+        {
+            // every icon equally big and in the middle, whatever empty edge its picture has; a dark one gets a light rim
+            var (image, look) = LookOf(p.Image);
+            img.Width = img.Height = look.Shown;
+            img.RenderTransform = new TranslateTransform((0.5 - look.X) * look.Shown, (0.5 - look.Y) * look.Shown);
+            img.Effect = look.Dark ? new DropShadowEffect { BlurRadius = 7, ShadowDepth = 0, Opacity = 0.9, Color = Color.FromRgb(0xC9, 0xCE, 0xDC) } : null;
+            img.Source = image; glyph.Visibility = Visibility.Collapsed;
+        }
+        const int Px = 128;   // sharp at 200 % too, and with a wide empty edge
+        var c = Thumbs.Cached(a.IconSource, Px, false);
         if (c != null) Set(c);
         else
         {
-            void Ask() { Thumbs.Unfail(a.IconSource, 64, false); Thumbs.Request(a.IconSource, 64, 64, false, p => Dispatcher.BeginInvoke(() => Set(p))); }
+            void Ask() { Thumbs.Unfail(a.IconSource, Px, false); Thumbs.Request(a.IconSource, Px, Px, false, p => Dispatcher.BeginInvoke(() => Set(p))); }
             Ask();
             // a load can fail or be pushed out of the queue while the results load many thumbnails: try again shortly
             var retry = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
@@ -879,15 +908,15 @@ public sealed class QuickSearchWindow : Window
         }
         var b = new Border
         {
-            // no box: just the icon; hover shows a faint backdrop and a slight zoom
-            Width = 52, Height = 52, CornerRadius = new CornerRadius(12), Background = Brushes.Transparent,
+            Width = PinGrid.Tile, Height = PinGrid.Tile, CornerRadius = new CornerRadius(12), Background = TileBg, BorderBrush = B("Bg3"), BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, PinGrid.Gap, PinGrid.Gap),
             RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1),
             Child = g, Cursor = Cursors.Hand, Tag = key, ToolTip = a.Name + "\n" + Loc.T("qs.pin.tip"),
         };
         ToolTipService.SetInitialShowDelay(b, 250);
         void Zoom(double z) { var st = (ScaleTransform)b.RenderTransform; var an = new System.Windows.Media.Animation.DoubleAnimation(z, TimeSpan.FromMilliseconds(110)); st.BeginAnimation(ScaleTransform.ScaleXProperty, an); st.BeginAnimation(ScaleTransform.ScaleYProperty, an); }
-        b.MouseEnter += (s, e) => { b.Background = PinHover; Zoom(1.1); };
-        b.MouseLeave += (s, e) => { b.Background = Brushes.Transparent; Zoom(1); };
+        b.MouseEnter += (s, e) => { b.Background = TileHover; b.BorderBrush = B("Accent"); Zoom(1.06); };
+        b.MouseLeave += (s, e) => { b.Background = TileBg; b.BorderBrush = B("Bg3"); Zoom(1); };
         Point down = default; bool pressed = false;
         b.MouseLeftButtonDown += (s, e) => { down = e.GetPosition(this); pressed = true; e.Handled = true; };
         b.MouseMove += (s, e) =>
@@ -898,7 +927,7 @@ public sealed class QuickSearchWindow : Window
             pressed = false;
             b.Opacity = 0.45;
             try { DragDrop.DoDragDrop(b, new DataObject(PinFormat, key), DragDropEffects.Move); }
-            finally { b.Opacity = 1; }
+            finally { b.Opacity = 1; _pinMark.Visibility = Visibility.Collapsed; }
         };
         b.MouseLeftButtonUp += (s, e) =>
         {
@@ -911,6 +940,24 @@ public sealed class QuickSearchWindow : Window
         };
         b.MouseRightButtonUp += (s, e) => { ShowPinMenu(key, b); e.Handled = true; };
         return b;
+    }
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, object> Looks = new();
+    static (ImageSource image, IconLook look) LookOf(ImageSource image)
+    {
+        if (Looks.TryGetValue(image, out var known)) return ((ImageSource, IconLook))known;
+        var source = image;
+        (ImageSource, IconLook) result = (image, new IconLook(0.5, 0.5, 1, false));
+        if (image is System.Windows.Media.Imaging.BitmapSource bs)
+        {
+            if (bs.Format != PixelFormats.Pbgra32) bs = new System.Windows.Media.Imaging.FormatConvertedBitmap(bs, PixelFormats.Pbgra32, null, 0);
+            int w = bs.PixelWidth, h = bs.PixelHeight; var px = new byte[w * h * 4];
+            bs.CopyPixels(px, w * 4, 0);
+            if (IconLook.TakePlateOff(px, w, h)) { bs = System.Windows.Media.Imaging.BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, px, w * 4); bs.Freeze(); image = bs; }
+            result = (image, IconLook.Of(px, w, h));
+        }
+        Looks.AddOrUpdate(source, result);
+        return result;
     }
 
     void ShowPinMenu(string key, FrameworkElement target)
@@ -937,25 +984,33 @@ public sealed class QuickSearchWindow : Window
 
     void OnDragOver(object sender, DragEventArgs e)
     {
+        ShowPinMark(e);
         e.Effects = e.Data.GetDataPresent(PinFormat) ? DragDropEffects.Move
             : e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
         e.Handled = true;
     }
 
+    /// <summary>Where among the pinned apps something would land; null when it is held over another part of the panel.</summary>
+    (int index, double x, double y)? PinPlace(DragEventArgs e)
+    {
+        int n = _pins.Children.Count;
+        if (n == 0) return null;
+        var p = e.GetPosition(_pins);
+        return p.Y < -6 || p.Y > _pins.ActualHeight ? null : PinGrid.At(p.X, p.Y, n);
+    }
+
+    void ShowPinMark(DragEventArgs e)
+    {
+        var at = PinPlace(e);
+        _pinMark.Visibility = at == null ? Visibility.Collapsed : Visibility.Visible;
+        if (at is { } p) { Canvas.SetLeft(_pinMark, p.x - _pinMark.Width / 2); Canvas.SetTop(_pinMark, p.y); }
+    }
+
     void OnDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        // target: the pinned square under the cursor (insert before it), otherwise the end of the list
-        int at = -1;
-        for (var d = e.OriginalSource as DependencyObject; d != null; d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
-            if (d is Border { Tag: string k } && (_pinH.Children.Contains((UIElement)d) || _pinV.Children.Contains((UIElement)d)))
-            {
-                at = Pins?.Invoke()?.FindIndex(x => string.Equals(x, k, StringComparison.OrdinalIgnoreCase)) ?? -1;
-                // after it: right half in the row, upper half in the column (the column's order runs upward)
-                var pos = e.GetPosition((IInputElement)d); var fe = (FrameworkElement)d;
-                if (at >= 0 && (_pinH.Children.Contains(fe) ? pos.X > fe.ActualWidth / 2 : pos.Y < fe.ActualHeight / 2)) at++;
-                break;
-            }
+        _pinMark.Visibility = Visibility.Collapsed;
+        int at = PinPlace(e) is { } p ? p.index : -1;   // between two tiles, otherwise at the end
         if (e.Data.GetData(PinFormat) is string key) { AddPin(key, at); return; }
         if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {

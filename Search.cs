@@ -14,9 +14,24 @@ public static class Kinds
         [Kind.Video] = new[] { "mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "mts", "m2ts", "mpg", "mpeg", "3gp", "vob", "kesit", "prproj", "aep" },
         [Kind.Audio] = new[] { "mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus", "aiff", "aif", "mid", "midi", "flp", "als" },
         [Kind.Archive] = new[] { "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "cab", "tgz", "zst", "img", "vhd", "vhdx", "wim" },
+#if MAC
+        [Kind.Program] = new[] { "app", "dmg", "pkg", "mpkg", "command", "tool", "exe", "msi", "bat", "cmd", "jar", "apk" },
+#else
         [Kind.Program] = new[] { "exe", "msi", "bat", "cmd", "lnk", "appx", "msix", "msixbundle", "ps1", "jar", "url", "apk", "reg" },
+#endif
         [Kind.Code] = new[] { "cs", "js", "ts", "tsx", "jsx", "py", "cpp", "c", "h", "hpp", "java", "html", "htm", "css", "scss", "json", "xml", "yml", "yaml", "sql", "go", "rs", "php", "rb", "lua", "gd", "xaml", "csproj", "sln", "sh", "kt", "swift", "vue", "ini", "toml", "uproject", "unity", "blend", "fbx", "glb", "gltf", "obj" },
     };
+
+    // what a program itself is made of: typed as a word ("exe", "chrome exe") these mean the files with that ending
+#if MAC
+    public static readonly string[] Runnable = { "app", "dmg", "pkg" };
+    /// <summary>The "Apps" filter of the quick search.</summary>
+    public const string ProgramChip = "app,dmg,pkg,mpkg";
+#else
+    public static readonly string[] Runnable = { "exe", "msi" };
+    /// <summary>The "Programs" filter of the quick search: no shortcuts, links or registry files.</summary>
+    public const string ProgramChip = "exe,msi,msix,msixbundle,appx,bat,cmd";
+#endif
 
     static Dictionary<string, Kind> _names;
     /// <summary>
@@ -29,7 +44,7 @@ public static class Kinds
         var d = new Dictionary<string, Kind>(StringComparer.OrdinalIgnoreCase)
         {
             ["folder"] = Kind.Folder, ["doc"] = Kind.Document, ["image"] = Kind.Image, ["video"] = Kind.Video, ["audio"] = Kind.Audio,
-            ["zip"] = Kind.Archive, ["program"] = Kind.Program, ["exe"] = Kind.Program, ["code"] = Kind.Code,
+            ["zip"] = Kind.Archive, ["program"] = Kind.Program, ["programs"] = Kind.Program, ["code"] = Kind.Code,
             // more English equivalents
             ["dir"] = Kind.Folder, ["document"] = Kind.Document, ["documents"] = Kind.Document, ["docs"] = Kind.Document,
             ["picture"] = Kind.Image, ["pictures"] = Kind.Image, ["photo"] = Kind.Image, ["photos"] = Kind.Image, ["images"] = Kind.Image,
@@ -84,13 +99,13 @@ public sealed class SearchQuery
     public bool HasTypeFilter => Kind != Kind.All || Exts.Count > 0;
 
     /// <summary>
-    /// Adds a type picked with a chip (a kind, or one extension) unless a type was already typed by hand, which wins.
+    /// Adds a type picked with a chip (a kind, or extensions separated by commas) unless a type was already typed by hand, which wins.
     /// Returns whether it was added.
     /// </summary>
     public bool AddTypeFilter(Kind kind, string ext)
     {
         if (HasTypeFilter) return false;
-        if (!string.IsNullOrEmpty(ext)) Exts.Add(ext);
+        if (!string.IsNullOrEmpty(ext)) foreach (var e in ext.Split(',')) Exts.Add(e);
         else Kind = kind;
         return HasTypeFilter;
     }
@@ -364,8 +379,9 @@ public sealed class SearchHit
 public sealed class SearchIndex
 {
     Node[] _all = Array.Empty<Node>();
-    byte[] _info = Array.Empty<byte>();     // bit0 system/noise, bit1 user folder
+    byte[] _info = Array.Empty<byte>();     // bit0 system/noise, bit1 user folder, bit2 noise other than AppData itself (many programs live in AppData)
     byte[] _depth = Array.Empty<byte>();
+    int[] _programs = Array.Empty<int>();   // places of the programs in _all: a second look at them costs next to nothing
     public int Count => _all.Length;
     public IReadOnlyList<Node> Roots { get; private set; } = Array.Empty<Node>();
 
@@ -386,6 +402,7 @@ public sealed class SearchIndex
         var info = new byte[total];
         var depth = new byte[total];
         int k = 0;
+        var programs = new List<int>();
         var noise = Scanner.NoiseNames;
         var user = new HashSet<string>(UserNames.Concat(Loc.Turkish("match.search.userfolders")), StringComparer.OrdinalIgnoreCase);
         // the Start Menu folder: English name plus the Turkish Windows name (matching data in Strings.tr.txt, match.search.startmenu)
@@ -398,7 +415,7 @@ public sealed class SearchIndex
             while (st.Count > 0)
             {
                 var (n, inf, d) = st.Pop();
-                if (n != r && !n.IsSmall && k < total) { all[k] = n; info[k] = inf; depth[k] = d; k++; }
+                if (n != r && !n.IsSmall && k < total) { if (IsProgram(n)) programs.Add(k); all[k] = n; info[k] = inf; depth[k] = d; k++; }
                 var ch = n.Children;
                 if (ch == null) continue;
                 foreach (var c in ch)
@@ -407,17 +424,18 @@ public sealed class SearchIndex
                     if (c.IsDir)
                     {
                         var cn = Fold.Plain(c.Name, ref buf);
-                        if (noise.Contains(c.Name) || c.Name.StartsWith('$') || (c.Name.StartsWith('.') && c.Name.Length > 1)) ci |= 1;
+                        bool appData = string.Equals(c.Name, "AppData", StringComparison.OrdinalIgnoreCase);
+                        if (appData) ci |= 1;
+                        else if (noise.Contains(c.Name) || c.Name.StartsWith('$') || (c.Name.StartsWith('.') && c.Name.Length > 1)) ci |= 5;
                         if (d <= 3 && userSpan.Contains(cn)) ci |= 2;
-                        if (string.Equals(c.Name, "AppData", StringComparison.OrdinalIgnoreCase)) ci |= 1;
-                        if (startSpan.Contains(cn)) ci = (byte)((ci & ~1) | 2);
+                        if (startSpan.Contains(cn)) ci = (byte)((ci & ~5) | 2);
                     }
                     st.Push((c, ci, (byte)Math.Min(255, d + 1)));
                 }
             }
         }
         if (k < total) { Array.Resize(ref all, k); Array.Resize(ref info, k); Array.Resize(ref depth, k); }
-        _all = all; _info = info; _depth = depth;
+        _all = all; _info = info; _depth = depth; _programs = programs.ToArray();
         Roots = rs;
     }
 
@@ -449,7 +467,7 @@ public sealed class SearchIndex
 
     // ---------- matching ----------
 
-    const int SAcroExact = 760, SExact = 1000, SPrefix = 700, SWord = 520, SSub = 320, SAcro = 260, SFuzzy1 = 180, SFuzzy2 = 110, SAncestor = 140;
+    const int SAcroExact = 760, SExact = 1000, SPrefix = 700, SWord = 520, SSub = 320, SAcro = 260, SFuzzy1 = 180, SFuzzy2 = 110, SAncestor = 140, SEnding = 760;
 
     static bool IsBoundary(ReadOnlySpan<char> s, int i)
     {
@@ -628,6 +646,57 @@ public sealed class SearchIndex
         return false;
     }
 
+    /// <summary>
+    /// For the quick search: the same results, but a program with that name is always among the first four (the cards). Folders are often
+    /// named like the program inside them and would push it far down: for "unity" the first .exe came at place 30.
+    /// </summary>
+    public List<SearchHit> QueryQuick(SearchQuery q, int limit, out int total)
+    {
+        const int Cards = 4;
+        var r = Query(q, limit, out total);
+        if (q.HasFilter || q.IsEmpty || q.Tokens.Sum(t => t.Length) < 2) return r;
+        var programs = new SearchQuery { Tokens = q.Tokens, PathTokens = q.PathTokens, Excludes = q.Excludes, Exts = new(Kinds.Runnable, StringComparer.OrdinalIgnoreCase) };
+        var found = QueryCore(programs, 24, null, new int[q.Tokens.Count], out _, _programs);
+        var whole = found.FirstOrDefault(h => IsWholeName(h.Node, q));
+        // only part of the name: at the start of a word, and not from a cache or temporary folder
+        var best = whole ?? found.FirstOrDefault(h => h.MatchPos >= 0 && IsBoundary(h.Node.Name, h.MatchPos) && (h.Node.Parent.Flags & NodeFlags.Noise) == 0);
+        if (best == null) return r;
+        int place = whole != null ? 1 : Cards - 1, now = r.FindIndex(h => h.Node == best.Node);
+        if (now >= 0 && now <= place || whole == null && r.Take(Cards).Any(h => IsProgram(h.Node))) return r;
+        if (now >= 0) r.RemoveAt(now);
+        r.Insert(Math.Min(place, r.Count), best);
+        if (r.Count > limit) r.RemoveRange(limit, r.Count - limit);
+        return r;
+    }
+
+    static bool IsProgram(Node n)
+    {
+#if MAC
+        if (n.IsDir) return IsAppFolder(n);
+#else
+        if (n.IsDir) return false;
+#endif
+        foreach (var e in Kinds.Runnable) if (n.Name.Length > e.Length + 1 && n.Name[^(e.Length + 1)] == '.' && n.Name.EndsWith(e, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    /// <summary>The typed words are the whole name of the program, with or without its ending.</summary>
+    static bool IsWholeName(Node n, SearchQuery q)
+    {
+        if (q.PathTokens.Count > 0) return false;
+        // "chrome", "chrome.exe" and "chrome exe" all mean chrome.exe
+        var name = Fold.Str(n.Name); int dot = name.LastIndexOf('.'); var typed = string.Join(' ', q.Tokens).Replace('.', ' ');
+        return name.Replace('.', ' ') == typed || dot > 0 && name[..dot].Replace('.', ' ') == typed;
+    }
+
+    /// <summary>A Mac app is a folder, but for the user it is one thing with an ending. Not the helper apps inside another one.</summary>
+    static bool IsAppFolder(Node n)
+    {
+        if (!n.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase)) return false;
+        for (var p = n.Parent; p != null; p = p.Parent) if (p.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
+    }
+
     /// <summary>Runs the query; returns the best 'limit' results by score.</summary>
     public List<SearchHit> Query(SearchQuery q, int limit, out int total) => Query(q, limit, out total, out _);
 
@@ -722,11 +791,13 @@ public sealed class SearchIndex
     }
 #endif
 
-    List<SearchHit> QueryCore(SearchQuery q, int limit, bool[] fuzzyTok, int[] tokHits, out int total)
+    /// <param name="only">Look only at these places of the index.</param>
+    List<SearchHit> QueryCore(SearchQuery q, int limit, bool[] fuzzyTok, int[] tokHits, out int total, int[] only = null)
     {
         var all = _all; var info = _info; var depth = _depth;
         total = 0;
-        if (all.Length == 0) return new List<SearchHit>();
+        int count = only?.Length ?? all.Length;
+        if (count == 0) return new List<SearchHit>();
 
         // filter setup
         bool[] extOk = null;
@@ -738,6 +809,15 @@ public sealed class SearchIndex
             foreach (var e in extSet) { var id = ExtTable.Find(e); if (id != 0xFFFF) extOk[id] = true; }
         }
         bool onlyDirs = q.Kind == Kind.Folder;
+#if MAC
+        bool apps = extSet.Contains("app");   // an app is a folder there
+#else
+        const bool apps = false;
+#endif
+        bool onlyPrograms = extSet.Count > 0 && extSet.All(e => Kinds.OfExt(e) == Kind.Program);
+        // "exe" typed as a word means the ending: those files come before names that only begin with it ("exec")
+        var runnable = Kinds.Runnable.Select(ExtTable.Find).ToArray();
+        var ending = q.Tokens.Select(t => Array.IndexOf(Kinds.Runnable, t) is >= 0 and var k ? runnable[k] : (ushort)0xFFFF).ToArray();
         Node scope = q.Scope;
         string scopeFold = q.ScopeText != null && scope == null ? Fold.Str(q.ScopeText.ToLowerInvariant()) : null;
         long nowTicks = DateTime.UtcNow.Ticks;
@@ -748,28 +828,29 @@ public sealed class SearchIndex
         bool empty = q.IsEmpty;
         var favored = Favored;
 
-        int parts = Math.Clamp(Environment.ProcessorCount, 1, 32);
-        int chunk = (all.Length + parts - 1) / parts;
+        int parts = only != null ? Math.Clamp(count / 4000, 1, 4) : Math.Clamp(Environment.ProcessorCount, 1, 32);
+        int chunk = (count + parts - 1) / parts;
         var partial = new List<SearchHit>[parts];
         var counts = new int[parts];
 
         Parallel.For(0, parts, p =>
         {
-            int start = p * chunk, end = Math.Min(all.Length, start + chunk);
+            int start = p * chunk, end = Math.Min(count, start + chunk);
             var local = new List<SearchHit>();
             int minKept = int.MinValue; int cnt = 0;
             char[] buf = null, buf2 = null;   // names with joined marks (own name, parent folders)
-            for (int i = start; i < end; i++)
+            for (int at = start; at < end; at++)
             {
+                int i = only == null ? at : only[at];
                 var n = all[i];
                 if ((n.Flags & NodeFlags.Gone) != 0) continue; // deleted / refreshed
                 if (onlyDirs && !n.IsDir) continue;
-                if (extOk != null && (n.IsDir || !extOk[n.Ext])) continue;
+                if (extOk != null && (n.IsDir ? !(apps && IsAppFolder(n)) : !extOk[n.Ext])) continue;
                 if (q.OnlyFiles && n.IsDir) continue;
                 if (q.MinSize >= 0 && n.Size < q.MinSize) continue;
                 if (q.MaxSize >= 0 && n.Size > q.MaxSize) continue;
                 if (q.MinDate > 0 && n.LastWrite < q.MinDate) continue;
-                if (empty && n.IsDir && !onlyDirs) continue;
+                if (empty && n.IsDir && !onlyDirs && extOk == null) continue;
 
                 var name = Fold.Plain(n.Name, ref buf);
                 int score = 0, mpos = -1, mlen = 0;
@@ -782,6 +863,7 @@ public sealed class SearchIndex
                     {
                         int s = MatchToken(name, tokens[t], out int pos, fuzzyTok != null && fuzzyTok[t]);
                         if (s == 0) { missMask |= 1 << Math.Min(t, 30); continue; }
+                        if (ending[t] != 0xFFFF && s < SEnding && !n.IsDir && n.Ext == ending[t]) s = SEnding;
                         Interlocked.Increment(ref tokHits[t]);
                         nameHits++;
                         score += s;
@@ -829,6 +911,8 @@ public sealed class SearchIndex
                     long age = nowTicks - n.LastWrite;
                     score = (int)Math.Clamp(1_000_000 - age / TimeSpan.TicksPerMinute, -1_000_000_000, 1_000_000);
                     if ((info[i] & 1) != 0 && !q.HasFilter) continue;
+                    // programs that change all the time in build, cache and temporary folders: after the others
+                    if (onlyPrograms && (info[i] & 4) != 0) score -= 400 * 24 * 60;
                 }
 
                 if (scope != null && !scope.IsAncestorOf(n)) continue;
@@ -843,7 +927,7 @@ public sealed class SearchIndex
                 {
                     long age = nowTicks - n.LastWrite;
                     if (age < week) score += 80; else if (age < month) score += 40;
-                    if ((info[i] & 1) != 0) score -= 380;
+                    if ((info[i] & 1) != 0) score -= (info[i] & 4) == 0 && !n.IsDir && Array.IndexOf(runnable, n.Ext) >= 0 ? 120 : 380;
                     if ((info[i] & 2) != 0) score += 60;
                 }
 

@@ -37,6 +37,7 @@ public partial class MainWindow
     {
         var res = new List<(AppEntry a, int pos, int len, bool strong, int score)>(); text = text.Trim();
         if (text.Length == 0 || text.IndexOfAny([':', '/', '*', '"']) >= 0) return new();
+        if (text.Length > 4 && Thumbs.IsApp(text)) text = text[..^4];   // "safari.app"
         var words = Fold.Str(text).Split(' ', StringSplitOptions.RemoveEmptyEntries); var whole = string.Join(' ', words);
         if (words.Length == 0) return new();
         if (_openRead < 0 || Environment.TickCount64 - _openRead > 3000) { _openApps = MacNative.RunningApps(); _openRead = Environment.TickCount64; }

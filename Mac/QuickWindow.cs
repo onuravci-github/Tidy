@@ -12,26 +12,27 @@ namespace Tidy;
 
 /// <summary>
 /// The small search window that opens over any app, at the bottom of the screen just above the Dock (the same as on Windows, see
-/// QuickSearch.cs). The box is at the bottom with the pinned apps beside it; above it type chips, apps, the best matches as cards and
-/// the list of the others. The window itself always has its full height and is clear where nothing is shown: only its content grows
+/// QuickSearch.cs). One panel: the box, under it the pinned apps, above it type chips, apps, the best matches as cards and the list of
+/// the others. The window itself always has its full height and is clear where nothing is shown: only its content grows
 /// upward, so nothing can jump or flicker.
 /// </summary>
 public sealed partial class QuickWindow : Window
 {
     const int TileCount = 4, RowCount = 6, AppMax = 5, MoreRows = 40;   // the list shows 6 of its 40 rows at once
-    const double RowHeight = 46, MaxTall = 860;
+    const double RowHeight = 46, MaxTall = 860, Pad = 13;   // Pad: from the panel's edge to its content
 
     readonly MainWindow _main;
     readonly TextBox _box = new() { PlaceholderText = Loc.T("mac.quick.hint"), FontSize = 16, Classes = { "plain" }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-    readonly TextBlock _keys = Ui.Text(Loc.T("qs.keys"), 12, "TextFaint", margin: new Thickness(0, 0, 16, 0));
-    readonly TextBlock _info = Ui.Text("", 12, "TextFaint", margin: new Thickness(16, 4, 16, 10));
+    /// <summary>At the right end of the box: the keys while it is empty, then what was found.</summary>
+    readonly TextBlock _info = Ui.Text(Loc.T("qs.keys"), 12, "TextDim", margin: new Thickness(0, 0, 16, 0));
     readonly TextBlock _rowsTitle = Caption(Loc.T("qs.other")), _tilesTitle = Caption(Loc.T("qs.best")), _appsTitle = Caption(Loc.T("qs.apps"));
-    readonly UniformGrid _tiles = new() { Rows = 1, Columns = TileCount, Margin = new Thickness(10, 0, 4, 4) };
+    readonly UniformGrid _tiles = new() { Rows = 1, Columns = TileCount, Margin = new Thickness(Pad, 0, Pad - 6, 4) };
     readonly StackPanel _rows = new();
     readonly ScrollViewer _scroll;
-    readonly WrapPanel _apps = new() { Margin = new Thickness(10, 0, 4, 4) }, _recent = new() { Margin = new Thickness(12, 0, 12, 4) };
+    readonly WrapPanel _apps = new() { Margin = new Thickness(Pad, 0, Pad - 6, 0) }, _recent = new() { Margin = new Thickness(Pad - 4, 0) };
     readonly Control _recentHead;
-    readonly Border _results, _boxBorder;
+    readonly Border _panel, _boxBorder;
+    readonly Grid _results;
     readonly Panel _root;
     readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(35) }, _watch = new() { Interval = TimeSpan.FromMilliseconds(500) }, _hold = new() { Interval = TimeSpan.FromMilliseconds(80) };
 
@@ -55,29 +56,28 @@ public sealed partial class QuickWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
 
         // ---- results: the list on top, the best matches and the apps below it, right above the box
-        var clear = Ui.Button(null, Loc.T("qs.clear"), null, "ghost", Loc.T("qs.clear.tip")); clear.Height = 28; clear.FontSize = 12; clear.HorizontalAlignment = HorizontalAlignment.Right; clear.Margin = new Thickness(0, 2, 8, 0);
+        var clear = Ui.Button(null, Loc.T("qs.clear"), null, "ghost", Loc.T("qs.clear.tip")); clear.Height = 28; clear.FontSize = 12; clear.HorizontalAlignment = HorizontalAlignment.Right; clear.Margin = new Thickness(0, 4, 5, 0);
         clear.Click += (_, _) => { _draft = ""; _main.ClearHistory(); Run(); _box.Focus(); };
         _recentHead = new Panel { Children = { Caption(Loc.T("qs.recent.searches")), clear } };
         _scroll = new ScrollViewer { Content = _rows, MaxHeight = RowHeight * RowCount, Focusable = false, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         // on a low screen the list gets what the other parts leave
-        var parts = Ui.Grid("*", "Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto", (_recentHead, 0, 0), (_recent, 0, 1), (_rowsTitle, 0, 2), (_scroll, 0, 3), (_tilesTitle, 0, 4), (_tiles, 0, 5), (_appsTitle, 0, 6), (_apps, 0, 7), (_info, 0, 8));
-        _results = new Border
-        {
-            Background = Ui.Res("Bg1"), BorderBrush = Ui.Res("Bg4"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(0, 4, 0, 0), Margin = new Thickness(0, 0, 0, 8),
-            VerticalAlignment = VerticalAlignment.Bottom, IsVisible = false, BoxShadow = Shadow, Child = parts,
-        };
+        _results = Ui.Grid("*", "Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto", (_recentHead, 0, 0), (_recent, 0, 1), (_rowsTitle, 0, 2), (_scroll, 0, 3), (_tilesTitle, 0, 4), (_tiles, 0, 5), (_appsTitle, 0, 6), (_apps, 0, 7),
+            (new Border { Height = 1, Background = Ui.Res("Bg3"), Margin = new Thickness(0, 8, 0, 0) }, 0, 8));
+        _results.IsVisible = false;
 
-        // ---- the box, the pinned apps beside it and the type chips above it
+        // ---- the box, the type chips above it and the pinned apps below it
         _boxBorder = new Border
         {
-            Background = Ui.Res("Bg2"), BorderBrush = Ui.Res("Accent"), BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(12), BoxShadow = Shadow,
-            Child = Ui.Grid("46,*,Auto", "54", (Ui.Icon("\uE721", 17, "AccentHover"), 0, 0), (_box, 1, 0), (_keys, 2, 0)),
+            Background = Ui.Res("Bg2"), BorderBrush = Ui.Res("Accent"), BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(10), Margin = new Thickness(Pad, 0),
+            Child = Ui.Grid("46,*,Auto", "50", (Ui.Icon("\uE721", 17, "AccentHover"), 0, 0), (_box, 1, 0), (_info, 2, 0)),
         };
         foreach (var c in TypeChips) _chips.Children.Add(MakeChip(c));
-        var line = Ui.Grid("*,Auto", "Auto", (_boxBorder, 0, 0), (_pinH, 1, 0));
-        var all = Ui.Grid("*,Auto", "*,Auto,Auto", (_results, 0, 0), (_chips, 0, 1), (_pinV, 1, 0), (line, 0, 2)); all.Margin = new Thickness(14);
-        Grid.SetRowSpan(_pinV, 2); Grid.SetColumnSpan(line, 2);
-        Content = _root = new Panel { Background = Brushes.Transparent, Children = { all } };
+        _panel = new Border
+        {
+            Background = Ui.Res("Bg1"), BorderBrush = Ui.Res("Bg4"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), BoxShadow = Shadow, Margin = new Thickness(14), VerticalAlignment = VerticalAlignment.Bottom,
+            Child = Ui.Grid("*", "*,Auto,Auto,Auto", (_results, 0, 0), (_chips, 0, 1), (_boxBorder, 0, 2), (_pinArea, 0, 3)),
+        };
+        Content = _root = new Panel { Background = Brushes.Transparent, Children = { _panel } };
         PaintChips();
 
         // ---- typing, keys, pointer
@@ -187,7 +187,7 @@ public sealed partial class QuickWindow : Window
     void ShowAll()
     {
         var q = (_box.Text ?? "").Trim(); var kind = Kind.All;
-        if (_chip != null && !SearchQuery.Parse(q).HasTypeFilter) { if (_chip.Ext == null) kind = _chip.Kind; else q = (q + " " + (Loc.IsTr ? "tür:" : "type:") + _chip.Ext).Trim(); }
+        if (_chip != null && !SearchQuery.Parse(q).HasTypeFilter) { if (_chip.Kind != Kind.All) kind = _chip.Kind; else q = (q + " " + (Loc.IsTr ? "tür:" : "type:") + _chip.Ext).Trim(); }
         Leave(acted: true); _main.SearchFor(q, kind);
     }
 
@@ -222,7 +222,7 @@ public sealed partial class QuickWindow : Window
         Leave(acted: true, giveBack: true);
     }
 
-    void Say(string text) { _info.Text = text; _results.IsVisible = true; }
+    void Say(string text) { _info.Text = text; _info.Foreground = Ui.Res("Danger"); }
 
     void ShowMenu(HitRow r, Control at)
     {
@@ -263,14 +263,14 @@ public sealed partial class QuickWindow : Window
             var found = await Task.Run(() => last.Where(p => !Thumbs.IsApp(p)).Select(index.FindByPath).Where(n => n != null).Take(TileCount + RowCount).ToList());
             if (seq != _seq || _closing) return;
             files = found.Select(n => HitRow.From(n)).ToList(); apps = last.Where(Thumbs.IsApp).Take(AppMax).Select(p => HitRow.FromApp(_main.AppAt(p))).ToList();
-            info = Loc.T(ready ? "qs.info.start" : "qs.info.scanning");
+            info = Loc.T(ready ? "qs.keys" : "qs.info.scanning");
         }
         else
         {
-            // a filtered search ("type:png") is about files. Apps are found even while the disks are being read
-            var hit = q.HasFilter ? new() : _main.FindApps(text, AppMax);
+            // a filtered search ("type:png") is about files, except with the Apps chip. Apps are found even while the disks are being read
+            var hit = q.HasFilter && _chip?.Kind != Kind.Program ? new() : _main.FindApps(text, AppMax);
             apps = hit.Select(a => HitRow.FromApp(a.app, a.pos, a.len)).ToList(); appFirst = hit.Count > 0 && hit[0].strong;
-            var (hits, total, typed) = await Task.Run(() => { int t = 0; var l = ready ? index.Query(q, TileCount + MoreRows, out t) : new(); return (l, t, q.HasFilter ? null : TypedPath(text)); });
+            var (hits, total, typed) = await Task.Run(() => { int t = 0; var l = ready ? index.QueryQuick(q, TileCount + MoreRows, out t) : new(); return (l, t, q.HasFilter ? null : TypedPath(text)); });
             if (seq != _seq || _closing) return;
             var shown = apps.Select(a => a.App.Path).ToHashSet(NameForm.Paths);
             files = hits.Where(h => !(Thumbs.IsApp(h.Node.Name) && shown.Contains(h.Node.FullPath))).Select(h => HitRow.From(h.Node, h.Score, h.MatchPos, h.MatchLen)).ToList();
@@ -314,7 +314,8 @@ public sealed partial class QuickWindow : Window
         _recent.IsVisible = _recent.Children.Count > 0; _recentHead.IsVisible = blank && (_recent.IsVisible || _items.Count > 0);
         _rowsTitle.IsVisible = _scroll.IsVisible = rest > 0; _tilesTitle.IsVisible = _tiles.IsVisible = tiles > 0; _appsTitle.IsVisible = _apps.IsVisible = apps.Count > 0;
         _tilesTitle.Text = Loc.T(blank ? "qs.recent.files" : "qs.best"); _appsTitle.Text = Loc.T(blank ? "qs.recent.apps" : "qs.apps");
-        _info.Text = info; _results.IsVisible = !blank || _items.Count > 0 || _recent.IsVisible || !_main.Index.ready;
+        // nothing to show: only the chips, the box and the pinned apps (the box says "Nothing found")
+        _info.Text = info; _info.Foreground = Ui.Res("TextDim"); _results.IsVisible = _items.Count > 0 || _recent.IsVisible;
         // Return opens a strongly matching app, otherwise the best file, otherwise the first app
         int at = stay == null ? -1 : _items.FindIndex(x => PathOf(x.row) == stay);
         if (at < 0) _scroll.Offset = default;
@@ -351,6 +352,7 @@ public sealed partial class QuickWindow : Window
     }
 
 #if LOCAL_TESTS
+    internal string InfoForTest => _info.Text;
     internal static string DraftForTest { get => _draft; set => _draft = value; }
     internal List<HitRow> ShownForTest => _items.Select(i => i.row).ToList();
     internal static long FastestForTest = 9999;
